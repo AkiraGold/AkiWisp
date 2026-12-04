@@ -21,7 +21,48 @@ const ChatApp = () => {
   const [userInput, setUserInput] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState(null);
+  const [renamingId, setRenamingId] = useState(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const saved = Number(localStorage.getItem("sidebarWidth"));
+    return Number.isFinite(saved) && saved >= 180 ? saved : 260;
+  });
+  const [isResizing, setIsResizing] = useState(false);
   const messagesEndRef = useRef(null);
+  const renameInputRef = useRef(null);
+
+  useEffect(() => {
+    localStorage.setItem("sidebarWidth", String(sidebarWidth));
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    if (!isResizing) return;
+
+    const onMove = (e) => {
+      const next = Math.min(480, Math.max(180, e.clientX));
+      setSidebarWidth(next);
+    };
+    const onUp = () => setIsResizing(false);
+
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+
+    return () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [isResizing]);
+
+  useEffect(() => {
+    if (renamingId != null) {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }
+  }, [renamingId]);
 
   useEffect(() => {
     localStorage.setItem("chats", JSON.stringify(chats));
@@ -43,9 +84,56 @@ const ChatApp = () => {
   };
 
   const selectChat = (id) => {
-    if (isSending) return;
+    if (isSending || renamingId != null) return;
     setActiveChat(id);
     setError(null);
+  };
+
+  const startRename = (chat, e) => {
+    e?.stopPropagation();
+    if (isSending) return;
+    setRenamingId(chat.id);
+    setRenameDraft(chat.title);
+  };
+
+  const cancelRename = () => {
+    setRenamingId(null);
+    setRenameDraft("");
+  };
+
+  const commitRename = () => {
+    const nextTitle = renameDraft.trim();
+    if (!renamingId) return;
+
+    if (!nextTitle) {
+      cancelRename();
+      return;
+    }
+
+    setChats((prevChats) =>
+      prevChats.map((chat) =>
+        chat.id === renamingId
+          ? { ...chat, title: nextTitle, titleLocked: true }
+          : chat
+      )
+    );
+    cancelRename();
+  };
+
+  const deleteChat = (id, e) => {
+    e?.stopPropagation();
+    if (isSending) return;
+
+    const target = chats.find((chat) => chat.id === id);
+    const label = target?.title || "this chat";
+    if (!window.confirm(`Delete “${label}”?`)) return;
+
+    setChats((prevChats) => prevChats.filter((chat) => chat.id !== id));
+    if (activeChat === id) {
+      setActiveChat(null);
+      setError(null);
+    }
+    if (renamingId === id) cancelRename();
   };
 
   const handleSendMessage = async (e) => {
@@ -90,7 +178,7 @@ const ChatApp = () => {
           chat.id === chatId
             ? {
                 ...chat,
-                ...(title ? { title } : {}),
+                ...(title && !chat.titleLocked ? { title } : {}),
                 messages: [
                   ...chat.messages,
                   { role: "assistant", content: assistantResponse },
@@ -108,7 +196,9 @@ const ChatApp = () => {
         if (title) {
           setChats((prevChats) =>
             prevChats.map((chat) =>
-              chat.id === chatId ? { ...chat, title } : chat
+              chat.id === chatId && !chat.titleLocked
+                ? { ...chat, title }
+                : chat
             )
           );
         }
@@ -124,8 +214,11 @@ const ChatApp = () => {
       ?.messages.filter((msg) => msg.role !== "system") ?? [];
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)]">
-      <aside className="w-1/4 min-w-[180px] bg-sidebar text-sidebar-foreground p-4 overflow-auto border-r">
+    <div className={`flex h-[calc(100vh-3.5rem)] ${isResizing ? "select-none" : ""}`}>
+      <aside
+        className="shrink-0 bg-sidebar text-sidebar-foreground p-4 overflow-auto"
+        style={{ width: sidebarWidth }}
+      >
         <h2 className="text-lg font-semibold mb-2">Chats</h2>
         <Button
           className="w-full my-2"
@@ -138,20 +231,99 @@ const ChatApp = () => {
           {chats.map((chat) => (
             <li
               key={chat.id}
-              className={`p-2 rounded-md text-sm truncate ${
-                isSending ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
+              className={`group flex items-center gap-1 rounded-md text-sm ${
+                isSending ? "opacity-60" : ""
               } ${
                 activeChat === chat.id
                   ? "bg-sidebar-accent text-sidebar-accent-foreground"
                   : "hover:bg-sidebar-accent/60"
               }`}
-              onClick={() => selectChat(chat.id)}
             >
-              {chat.title}
+              {renamingId === chat.id ? (
+                <input
+                  ref={renameInputRef}
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onBlur={commitRename}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitRename();
+                    }
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      cancelRename();
+                    }
+                  }}
+                  className="m-1 w-full min-w-0 rounded border border-sidebar-border bg-background px-2 py-1 text-sm text-foreground"
+                  aria-label="Rename chat"
+                />
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className={`min-w-0 flex-1 truncate px-2 py-2 text-left ${
+                      isSending ? "cursor-not-allowed" : "cursor-pointer"
+                    }`}
+                    onClick={() => selectChat(chat.id)}
+                    onDoubleClick={(e) => startRename(chat, e)}
+                    disabled={isSending}
+                  >
+                    {chat.title}
+                  </button>
+                  <button
+                    type="button"
+                    className="shrink-0 rounded px-1.5 py-1 text-xs opacity-0 group-hover:opacity-100 hover:bg-black/10"
+                    onClick={(e) => startRename(chat, e)}
+                    disabled={isSending}
+                    aria-label={`Rename ${chat.title}`}
+                    title="Rename"
+                  >
+                    ✎
+                  </button>
+                  <button
+                    type="button"
+                    className="mr-1 shrink-0 rounded px-1.5 py-1 text-xs opacity-0 group-hover:opacity-100 hover:bg-black/10"
+                    onClick={(e) => deleteChat(chat.id, e)}
+                    disabled={isSending}
+                    aria-label={`Delete ${chat.title}`}
+                    title="Delete"
+                  >
+                    ×
+                  </button>
+                </>
+              )}
             </li>
           ))}
         </ul>
       </aside>
+
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize sidebar"
+        aria-valuemin={180}
+        aria-valuemax={480}
+        aria-valuenow={sidebarWidth}
+        tabIndex={0}
+        onPointerDown={(e) => {
+          e.preventDefault();
+          setIsResizing(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            setSidebarWidth((w) => Math.max(180, w - 16));
+          }
+          if (e.key === "ArrowRight") {
+            e.preventDefault();
+            setSidebarWidth((w) => Math.min(480, w + 16));
+          }
+        }}
+        className={`w-1 shrink-0 cursor-col-resize bg-border hover:bg-ring/60 active:bg-ring ${
+          isResizing ? "bg-ring" : ""
+        }`}
+      />
 
       <main className="flex-1 flex flex-col p-4 min-w-0">
         <Card className="flex-grow overflow-auto bg-muted/40">

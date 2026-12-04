@@ -168,16 +168,60 @@
   background: color-mix(in oklab, var(--muted) 85%, transparent);
 }
 
-.markdown-body pre {
-  overflow-x: auto;
-  padding: 0.75rem 1rem;
+.markdown-body .code-block {
+  margin: 0.6em 0;
+  border: 1px solid var(--border);
   border-radius: 0.5rem;
+  overflow: hidden;
   background: color-mix(in oklab, var(--muted) 90%, transparent);
 }
 
+.markdown-body .code-block__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.65rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .code-block__copy {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0.15rem 0.4rem;
+  border-radius: 0.25rem;
+}
+
+.markdown-body .code-block__copy:hover {
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
+  color: var(--foreground);
+}
+
+.markdown-body .code-block pre {
+  margin: 0;
+  overflow-x: auto;
+  padding: 0.75rem 1rem;
+  background: transparent;
+}
+
+.markdown-body .code-block code,
 .markdown-body pre code {
   padding: 0;
   background: transparent;
+}
+
+.markdown-body--on-primary .code-block {
+  border-color: color-mix(in oklab, white 30%, transparent);
+  background: color-mix(in oklab, white 14%, transparent);
+}
+
+.markdown-body--on-primary .code-block__header {
+  border-bottom-color: color-mix(in oklab, white 30%, transparent);
+  color: color-mix(in oklab, white 80%, transparent);
 }
 
 .markdown-body table {
