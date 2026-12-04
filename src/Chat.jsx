@@ -13,14 +13,42 @@ function getErrorMessage(error) {
   );
 }
 
-const ChatApp = () => {
+function toApiMessages(messages) {
+  return messages
+    .filter(
+      (msg) =>
+        msg.role === "system" || msg.role === "user" || msg.role === "assistant"
+    )
+    .map(({ role, content }) => ({ role, content }));
+}
+
+function chatIdFromPath() {
+  const match = window.location.pathname.match(/^\/c\/(\d+)$/);
+  return match ? Number(match[1]) : null;
+}
+
+function setChatPath(id, { replace = false } = {}) {
+  const next = id == null ? "/" : `/c/${id}`;
+  if (window.location.pathname === next) return;
+  window.history[replace ? "replaceState" : "pushState"]({}, "", next);
+}
+
+const ChatApp = ({ onUsageChange }) => {
+  const reportUsage = (usage) => {
+    if (usage && onUsageChange) onUsageChange(usage);
+  };
+
   const [chats, setChats] = useState(() => {
     return JSON.parse(localStorage.getItem("chats")) || [];
   });
-  const [activeChat, setActiveChat] = useState(null);
+  const [activeChat, setActiveChat] = useState(() => {
+    const fromUrl = chatIdFromPath();
+    if (fromUrl == null) return null;
+    const saved = JSON.parse(localStorage.getItem("chats")) || [];
+    return saved.some((chat) => chat.id === fromUrl) ? fromUrl : null;
+  });
   const [userInput, setUserInput] = useState("");
   const [isSending, setIsSending] = useState(false);
-  const [error, setError] = useState(null);
   const [renamingId, setRenamingId] = useState(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [sidebarWidth, setSidebarWidth] = useState(() => {
@@ -69,8 +97,32 @@ const ChatApp = () => {
   }, [chats]);
 
   useEffect(() => {
+    const fromUrl = chatIdFromPath();
+    if (activeChat != null && chats.some((chat) => chat.id === activeChat)) {
+      setChatPath(activeChat, { replace: fromUrl !== activeChat && fromUrl == null });
+      return;
+    }
+    if (fromUrl != null && !chats.some((chat) => chat.id === fromUrl)) {
+      setChatPath(null, { replace: true });
+    }
+  }, [activeChat, chats]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const fromUrl = chatIdFromPath();
+      if (fromUrl != null && chats.some((chat) => chat.id === fromUrl)) {
+        setActiveChat(fromUrl);
+      } else {
+        setActiveChat(null);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [chats]);
+
+  useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chats, activeChat, isSending, error]);
+  }, [chats, activeChat, isSending]);
 
   const createNewChat = () => {
     const newChat = {
@@ -80,13 +132,13 @@ const ChatApp = () => {
     };
     setChats([...chats, newChat]);
     setActiveChat(newChat.id);
-    setError(null);
+    setChatPath(newChat.id);
   };
 
   const selectChat = (id) => {
     if (isSending || renamingId != null) return;
     setActiveChat(id);
-    setError(null);
+    setChatPath(id);
   };
 
   const startRename = (chat, e) => {
@@ -131,7 +183,7 @@ const ChatApp = () => {
     setChats((prevChats) => prevChats.filter((chat) => chat.id !== id));
     if (activeChat === id) {
       setActiveChat(null);
-      setError(null);
+      setChatPath(null);
     }
     if (renamingId === id) cancelRename();
   };
@@ -143,7 +195,8 @@ const ChatApp = () => {
     const trimmed = userInput.trim();
     const userMessage = { role: "user", content: trimmed };
     const currentChat = chats.find((chat) => chat.id === activeChat);
-    const messagesForApi = [...currentChat.messages, userMessage];
+    const nextMessages = [...currentChat.messages, userMessage];
+    const messagesForApi = toApiMessages(nextMessages);
     const isFirstUserMessage =
       currentChat.messages.filter((m) => m.role !== "system").length === 0;
     const chatId = activeChat;
@@ -154,13 +207,12 @@ const ChatApp = () => {
           ? {
               ...chat,
               title: isFirstUserMessage ? "New chat" : chat.title,
-              messages: messagesForApi,
+              messages: nextMessages,
             }
           : chat
       )
     );
     setUserInput("");
-    setError(null);
     setIsSending(true);
 
     const titlePromise = isFirstUserMessage
@@ -168,10 +220,15 @@ const ChatApp = () => {
       : Promise.resolve(null);
 
     try {
-      const [assistantResponse, title] = await Promise.all([
+      const [completion, titleResult] = await Promise.all([
         fetchChatCompletion(messagesForApi),
         titlePromise,
       ]);
+
+      reportUsage(completion.usage);
+      if (titleResult?.usage) reportUsage(titleResult.usage);
+
+      const title = titleResult?.title ?? null;
 
       setChats((prevChats) =>
         prevChats.map((chat) =>
@@ -181,7 +238,17 @@ const ChatApp = () => {
                 ...(title && !chat.titleLocked ? { title } : {}),
                 messages: [
                   ...chat.messages,
-                  { role: "assistant", content: assistantResponse },
+                  {
+                    role: "assistant",
+                    content: completion.content,
+                    usage: completion.usage
+                      ? {
+                          total: completion.usage.lastRequestTokens,
+                          prompt: completion.usage.promptTokens,
+                          completion: completion.usage.completionTokens,
+                        }
+                      : null,
+                  },
                 ],
               }
             : chat
@@ -189,15 +256,30 @@ const ChatApp = () => {
       );
     } catch (err) {
       console.error("Error fetching chat completion:", err);
-      setError(getErrorMessage(err));
+      const message = getErrorMessage(err);
+
+      setChats((prevChats) =>
+        prevChats.map((chat) =>
+          chat.id === chatId
+            ? {
+                ...chat,
+                messages: [
+                  ...chat.messages,
+                  { role: "error", content: message },
+                ],
+              }
+            : chat
+        )
+      );
 
       if (isFirstUserMessage) {
-        const title = await titlePromise;
-        if (title) {
+        const titleResult = await titlePromise;
+        if (titleResult?.usage) reportUsage(titleResult.usage);
+        if (titleResult?.title) {
           setChats((prevChats) =>
             prevChats.map((chat) =>
               chat.id === chatId && !chat.titleLocked
-                ? { ...chat, title }
+                ? { ...chat, title: titleResult.title }
                 : chat
             )
           );
@@ -335,26 +417,51 @@ const ChatApp = () => {
             )}
 
             {activeChat &&
-              activeMessages.map((msg, index) => (
-                <div
-                  key={index}
-                  className={`rounded-lg px-3 py-2 text-sm text-left overflow-x-auto ${
-                    msg.role === "user"
-                      ? "bg-primary text-primary-foreground ml-8"
-                      : "bg-background border mr-8"
-                  }`}
-                >
-                  <div className="text-xs font-medium opacity-70 mb-1 capitalize">
-                    {msg.role}
-                  </div>
-                  <MarkdownMessage
-                    content={msg.content}
-                    className={
-                      msg.role === "user" ? "markdown-body--on-primary" : ""
+              activeMessages.map((msg, index) => {
+                if (msg.role === "error") {
+                  return (
+                    <div
+                      key={index}
+                      className="rounded-lg border border-destructive/40 bg-destructive/10 text-destructive px-3 py-2 text-sm mr-8"
+                      role="alert"
+                    >
+                      <div className="text-xs font-medium mb-1">Error</div>
+                      {msg.content}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={index}
+                    className={`group/msg relative rounded-lg px-3 py-2 text-sm text-left overflow-x-auto ${
+                      msg.role === "user"
+                        ? "bg-primary text-primary-foreground ml-8"
+                        : "bg-background border mr-8"
+                    }`}
+                    title={
+                      msg.usage
+                        ? `${msg.usage.total} tokens (prompt ${msg.usage.prompt}, completion ${msg.usage.completion})`
+                        : undefined
                     }
-                  />
-                </div>
-              ))}
+                  >
+                    <div className="text-xs font-medium opacity-70 mb-1 capitalize flex items-center justify-between gap-2">
+                      <span>{msg.role}</span>
+                      {msg.usage && (
+                        <span className="font-normal opacity-0 group-hover/msg:opacity-70 transition-opacity tabular-nums">
+                          {msg.usage.total} tok
+                        </span>
+                      )}
+                    </div>
+                    <MarkdownMessage
+                      content={msg.content}
+                      className={
+                        msg.role === "user" ? "markdown-body--on-primary" : ""
+                      }
+                    />
+                  </div>
+                );
+              })}
 
             {isSending && (
               <div
@@ -370,22 +477,6 @@ const ChatApp = () => {
                     <span>.</span>
                   </span>
                 </span>
-              </div>
-            )}
-
-            {error && (
-              <div
-                className="rounded-lg border border-destructive/40 bg-destructive/10 text-destructive px-3 py-2 text-sm flex items-start justify-between gap-3"
-                role="alert"
-              >
-                <span>{error}</span>
-                <button
-                  type="button"
-                  className="shrink-0 underline text-xs"
-                  onClick={() => setError(null)}
-                >
-                  Dismiss
-                </button>
               </div>
             )}
 
