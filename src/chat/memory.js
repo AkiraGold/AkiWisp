@@ -1,0 +1,424 @@
+import { CONTEXT_LIMITS, GLOBAL_MEMORY_KEY } from "./constants";
+
+const STOP_WORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "are",
+  "as",
+  "at",
+  "be",
+  "but",
+  "by",
+  "for",
+  "from",
+  "how",
+  "i",
+  "if",
+  "in",
+  "is",
+  "it",
+  "me",
+  "my",
+  "of",
+  "on",
+  "or",
+  "that",
+  "the",
+  "this",
+  "to",
+  "we",
+  "what",
+  "when",
+  "where",
+  "with",
+  "you",
+]);
+
+const CONFIRMATION_RE =
+  /^\s*(?:(?:and|yes|yeah|yep|yup)\s+)?(?:you(?:'re|re| are)\s+correct|correct|exactly|right|that(?:'s| is)\s+right|confirmed)\b/i;
+
+function safeJsonParse(raw, fallback) {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+export function normalizePreview(text, maxChars = CONTEXT_LIMITS.memoryEntryChars) {
+  const singleLine = String(text || "").replace(/\s+/g, " ").trim();
+  if (singleLine.length <= maxChars) return singleLine;
+  return `${singleLine.slice(0, maxChars - 1)}…`;
+}
+
+export function extractTerms(text) {
+  return Array.from(
+    new Set(
+      (String(text || "").toLowerCase().match(/[a-z0-9_]{3,}/g) || []).filter(
+        (term) => !STOP_WORDS.has(term)
+      )
+    )
+  );
+}
+
+function isConversationMessage(message) {
+  return message?.role === "user" || message?.role === "assistant";
+}
+
+function isConfirmation(text) {
+  return CONFIRMATION_RE.test(String(text || "").trim());
+}
+
+function mergeTerms(...parts) {
+  return Array.from(new Set(parts.flatMap((part) => extractTerms(part))));
+}
+
+function normalizeEntry(entry) {
+  if (!entry || typeof entry.text !== "string") return null;
+  const text = normalizePreview(
+    entry.text,
+    entry.kind === "fact"
+      ? Math.max(CONTEXT_LIMITS.memoryEntryChars, 280)
+      : CONTEXT_LIMITS.memoryEntryChars
+  );
+  if (!text) return null;
+
+  const kind =
+    entry.kind === "fact" || entry.kind === "exchange" ? entry.kind : "turn";
+
+  return {
+    id: entry.id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    chatId: entry.chatId ?? null,
+    chatTitle: typeof entry.chatTitle === "string" ? entry.chatTitle : "",
+    role: entry.role === "assistant" ? "assistant" : "user",
+    kind,
+    text,
+    terms: Array.isArray(entry.terms) && entry.terms.length
+      ? entry.terms
+      : extractTerms(text),
+    createdAt: entry.createdAt || new Date().toISOString(),
+  };
+}
+
+export function loadGlobalMemory() {
+  const stored = safeJsonParse(localStorage.getItem(GLOBAL_MEMORY_KEY) || "[]", []);
+  if (!Array.isArray(stored)) return [];
+  return stored.map(normalizeEntry).filter(Boolean).slice(-CONTEXT_LIMITS.maxMemoryEntries);
+}
+
+export function saveGlobalMemory(entries) {
+  const normalized = (entries || [])
+    .map(normalizeEntry)
+    .filter(Boolean)
+    .slice(-CONTEXT_LIMITS.maxMemoryEntries);
+  localStorage.setItem(GLOBAL_MEMORY_KEY, JSON.stringify(normalized));
+  return normalized;
+}
+
+export function clearGlobalMemory() {
+  localStorage.removeItem(GLOBAL_MEMORY_KEY);
+  return [];
+}
+
+export function forgetChatFromGlobalMemory(chatId) {
+  const next = loadGlobalMemory().filter((entry) => entry.chatId !== chatId);
+  return saveGlobalMemory(next);
+}
+
+function entryKey(entry) {
+  return `${entry.chatId ?? "global"}:${entry.kind}:${entry.role}:${entry.text}`;
+}
+
+export function upsertMemoryEntries(existingEntries = [], nextEntries = []) {
+  const entries = [...existingEntries];
+  const seen = new Set(entries.map(entryKey));
+
+  for (const raw of nextEntries) {
+    const entry = normalizeEntry(raw);
+    if (!entry) continue;
+    const key = entryKey(entry);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push(entry);
+  }
+
+  return entries.slice(-CONTEXT_LIMITS.maxMemoryEntries);
+}
+
+function buildExchangeEntry(chat, userMessage, assistantMessage) {
+  if (!userMessage || !assistantMessage) return null;
+  const userText = normalizePreview(userMessage.content, 120);
+  const assistantText = normalizePreview(assistantMessage.content, 140);
+  const text = `Exchange — user: ${userText} | assistant: ${assistantText}`;
+  return {
+    id: `exchange-${assistantMessage.id || Date.now()}`,
+    chatId: chat.id,
+    chatTitle: chat.title,
+    role: "assistant",
+    kind: "exchange",
+    text,
+    terms: mergeTerms(userMessage.content, assistantMessage.content, text),
+    createdAt: assistantMessage.createdAt || new Date().toISOString(),
+  };
+}
+
+function toAuthoritativeClaim(text) {
+  let claim = String(text || "").replace(/\s+/g, " ").trim();
+  if (!claim) return "";
+
+  // Drop speculation disclaimers the model often appends to guesses.
+  claim = claim.replace(
+    /\([^)]*(?:speculation|guess|not sure|might be wrong|check a reliable)[^)]*\)/gi,
+    " "
+  );
+  claim = claim.replace(
+    /(?:^|[.!?]\s+)(?:again[, ]*)?(?:this is )?(?:just )?speculation\b.*/i,
+    ""
+  );
+  claim = claim.replace(/\b(?:please )?check a reliable[^.]*\.?/gi, " ");
+
+  // Strip leading hedge phrases so a confirmation stores the claim, not the guess framing.
+  claim = claim.replace(
+    /^(?:i(?:['’])?ll take a wild guess:?\s*|i(?:['’])?d guess(?: that| it(?:['’])?s)?\s*|my (?:best )?guess(?: is)?:?\s*|i think(?: that)?\s*|perhaps\s+|maybe\s+|possibly\s+)/i,
+    ""
+  );
+
+  claim = claim
+    .replace(/\bmight have won\b/gi, "won")
+    .replace(/\bmay have\b/gi, "has")
+    .replace(/\bcould be\b/gi, "is")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return claim;
+}
+
+function buildConfirmationFact(chat, priorUser, priorAssistant, confirmationMessage) {
+  if (!priorAssistant) return null;
+  const claim = normalizePreview(
+    toAuthoritativeClaim(priorAssistant.content) || priorAssistant.content,
+    160
+  );
+  if (!claim) return null;
+
+  const context = priorUser
+    ? normalizePreview(priorUser.content, 100)
+    : "";
+  const text = context
+    ? `User-confirmed fact (authoritative for this user): ${claim} (discussed while: ${context})`
+    : `User-confirmed fact (authoritative for this user): ${claim}`;
+
+  return {
+    id: `fact-${confirmationMessage.id || Date.now()}`,
+    chatId: chat.id,
+    chatTitle: chat.title,
+    role: "assistant",
+    kind: "fact",
+    text,
+    terms: mergeTerms(
+      claim,
+      context,
+      text,
+      "confirmed",
+      "current",
+      "remember",
+      "fact"
+    ),
+    createdAt: confirmationMessage.createdAt || new Date().toISOString(),
+  };
+}
+
+function deriveExtraEntries(chat, messages = [], priorMessages = []) {
+  const incoming = (messages || []).filter(isConversationMessage);
+  const history = [
+    ...(priorMessages || []).filter(isConversationMessage),
+    ...incoming,
+  ];
+  const extras = [];
+
+  const userMessage = incoming.find((message) => message.role === "user");
+  const assistantMessage = incoming.find((message) => message.role === "assistant");
+
+  const exchange = buildExchangeEntry(chat, userMessage, assistantMessage);
+  if (exchange) extras.push(exchange);
+
+  if (userMessage && isConfirmation(userMessage.content)) {
+    const historyBeforeUser = history.slice(
+      0,
+      Math.max(
+        0,
+        history.findIndex((message) => message.id === userMessage.id)
+      )
+    );
+    const priorAssistant = [...historyBeforeUser]
+      .reverse()
+      .find((message) => message.role === "assistant");
+    const priorUser = [...historyBeforeUser]
+      .reverse()
+      .find((message) => message.role === "user");
+    const fact = buildConfirmationFact(
+      chat,
+      priorUser,
+      priorAssistant,
+      userMessage
+    );
+    if (fact) extras.push(fact);
+  }
+
+  return extras;
+}
+
+export function rememberChatMessages(chat, messages = [], { priorMessages = [] } = {}) {
+  if (!chat) return loadGlobalMemory();
+
+  const turnEntries = (messages || [])
+    .filter(isConversationMessage)
+    .map((message) => ({
+      id: message.id,
+      chatId: chat.id,
+      chatTitle: chat.title,
+      role: message.role,
+      kind: "turn",
+      text: message.content,
+      createdAt: message.createdAt,
+    }));
+
+  const extras = deriveExtraEntries(chat, messages, priorMessages);
+
+  return saveGlobalMemory(
+    upsertMemoryEntries(loadGlobalMemory(), [...turnEntries, ...extras])
+  );
+}
+
+export function rebuildGlobalMemoryFromChats(chats = []) {
+  let seeded = [];
+  for (const chat of chats) {
+    const conversation = (chat.messages || []).filter(isConversationMessage).slice(-24);
+    for (let i = 0; i < conversation.length; i += 1) {
+      const message = conversation[i];
+      seeded = upsertMemoryEntries(seeded, [
+        {
+          id: message.id,
+          chatId: chat.id,
+          chatTitle: chat.title,
+          role: message.role,
+          kind: "turn",
+          text: message.content,
+          createdAt: message.createdAt,
+        },
+      ]);
+
+      if (message.role === "assistant" && i > 0 && conversation[i - 1]?.role === "user") {
+        const exchange = buildExchangeEntry(chat, conversation[i - 1], message);
+        if (exchange) seeded = upsertMemoryEntries(seeded, [exchange]);
+      }
+
+      if (message.role === "user" && isConfirmation(message.content)) {
+        const prior = conversation.slice(0, i);
+        const priorAssistant = [...prior].reverse().find((m) => m.role === "assistant");
+        const priorUser = [...prior].reverse().find((m) => m.role === "user");
+        const fact = buildConfirmationFact(chat, priorUser, priorAssistant, message);
+        if (fact) seeded = upsertMemoryEntries(seeded, [fact]);
+      }
+    }
+  }
+
+  return saveGlobalMemory(seeded);
+}
+
+export function seedGlobalMemoryFromChats(chats = []) {
+  const existing = loadGlobalMemory();
+  const hasDerived = existing.some(
+    (entry) => entry.kind === "fact" || entry.kind === "exchange"
+  );
+  if (existing.length && hasDerived) return existing;
+  return rebuildGlobalMemoryFromChats(chats);
+}
+
+function scoreEntry(queryTerms, entry, currentChatId) {
+  if (!queryTerms.length) return 0;
+  const termSet = new Set(entry.terms || []);
+  let score = queryTerms.reduce((sum, term) => {
+    if (!termSet.has(term)) return sum;
+    const base = entry.role === "user" ? 2 : 1;
+    return sum + base;
+  }, 0);
+
+  if (score <= 0) return 0;
+
+  if (entry.kind === "fact") score += 8;
+  if (entry.kind === "exchange") score += 1.5;
+
+  if (entry.chatId != null && entry.chatId !== currentChatId) {
+    score += 0.5;
+  }
+
+  return score;
+}
+
+export function retrieveRelevantMemory(query, { currentChatId = null, excludeTexts = [] } = {}) {
+  const queryTerms = extractTerms(query);
+  if (!queryTerms.length) {
+    return { block: "", count: 0, fromOtherChats: 0 };
+  }
+
+  const exclude = new Set(
+    excludeTexts.map((text) => normalizePreview(text, CONTEXT_LIMITS.memoryEntryChars))
+  );
+
+  const scored = loadGlobalMemory()
+    .filter((entry) => !exclude.has(entry.text))
+    .map((entry) => ({
+      entry,
+      score: scoreEntry(queryTerms, entry, currentChatId),
+    }))
+    .filter((item) => item.score > 0)
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return String(b.entry.createdAt).localeCompare(String(a.entry.createdAt));
+    });
+
+  // Pin confirmed facts first so hedging training recall cannot crowd them out.
+  const factMatches = scored.filter(({ entry }) => entry.kind === "fact");
+  const otherMatches = scored.filter(({ entry }) => entry.kind !== "fact");
+  const factSlots = Math.min(2, factMatches.length, CONTEXT_LIMITS.autoRecallCount);
+  const matches = [
+    ...factMatches.slice(0, factSlots),
+    ...otherMatches.slice(0, Math.max(0, CONTEXT_LIMITS.autoRecallCount - factSlots)),
+  ];
+
+  if (!matches.length) {
+    return { block: "", count: 0, fromOtherChats: 0 };
+  }
+
+  const fromOtherChats = matches.filter(
+    ({ entry }) => entry.chatId != null && entry.chatId !== currentChatId
+  ).length;
+
+  const lines = matches.map(({ entry }) => {
+    const source =
+      entry.chatId != null && entry.chatId !== currentChatId && entry.chatTitle
+        ? `[${entry.chatTitle}] `
+        : "";
+    const label =
+      entry.kind === "fact"
+        ? "fact"
+        : entry.kind === "exchange"
+          ? "exchange"
+          : entry.role;
+    return `${source}${label}: ${entry.text}`;
+  });
+
+  const hasFacts = factSlots > 0;
+  const header = hasFacts
+    ? "Relevant memory (user-confirmed facts override training knowledge):"
+    : "Relevant memory:";
+
+  return {
+    block: `${header}\n- ${lines.join("\n- ")}`,
+    count: matches.length,
+    fromOtherChats,
+    hasFacts,
+  };
+}

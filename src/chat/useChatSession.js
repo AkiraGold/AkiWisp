@@ -1,0 +1,571 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getCompressionPlan } from "./compress";
+import { buildApiMessages } from "./context";
+import {
+  forgetChatFromGlobalMemory,
+  rememberChatMessages,
+  seedGlobalMemoryFromChats,
+} from "./memory";
+import {
+  compressConversationContext,
+  generateChatTitle,
+  getErrorMessage,
+  RequestCanceledError,
+  streamChatCompletion,
+} from "./provider/groq";
+import {
+  createChat,
+  createMessage,
+  loadChats,
+  saveChats,
+} from "./storage";
+
+function chatIdFromPath() {
+  const match = window.location.pathname.match(/^\/c\/(\d+)$/);
+  return match ? Number(match[1]) : null;
+}
+
+function setChatPath(id, { replace = false } = {}) {
+  const next = id == null ? "/" : `/c/${id}`;
+  if (window.location.pathname === next) return;
+  window.history[replace ? "replaceState" : "pushState"]({}, "", next);
+}
+
+function toMessageUsage(usage) {
+  if (!usage) return null;
+  return {
+    total: usage.lastRequestTokens,
+    prompt: usage.promptTokens,
+    completion: usage.completionTokens,
+  };
+}
+
+function emptyMemory() {
+  return {
+    summary: "",
+    omittedCount: 0,
+    compressedSummary: "",
+    compressedThroughId: null,
+    lastCompressedAt: null,
+    lastCompressedPendingTokens: 0,
+  };
+}
+
+export function useChatSession({ onUsageChange } = {}) {
+  const reportUsage = useCallback(
+    (usage) => {
+      if (usage && onUsageChange) onUsageChange(usage);
+    },
+    [onUsageChange]
+  );
+
+  const [chats, setChats] = useState(() => loadChats());
+  const [activeChat, setActiveChat] = useState(() => {
+    const fromUrl = chatIdFromPath();
+    if (fromUrl == null) return null;
+    const saved = loadChats();
+    return saved.some((chat) => chat.id === fromUrl) ? fromUrl : null;
+  });
+  const [userInput, setUserInput] = useState("");
+  const [isSending, setIsSending] = useState(false);
+  const [contextMeta, setContextMeta] = useState(null);
+  const [lastRequest, setLastRequest] = useState(null);
+  const [showContextPreview, setShowContextPreview] = useState(false);
+  const [renamingId, setRenamingId] = useState(null);
+  const [renameDraft, setRenameDraft] = useState("");
+
+  const abortControllerRef = useRef(null);
+  const chatsRef = useRef(chats);
+  chatsRef.current = chats;
+
+  useEffect(() => {
+    seedGlobalMemoryFromChats(loadChats());
+  }, []);
+
+  useEffect(() => {
+    saveChats(chats);
+  }, [chats]);
+
+  useEffect(() => {
+    const fromUrl = chatIdFromPath();
+    if (activeChat != null && chats.some((chat) => chat.id === activeChat)) {
+      setChatPath(activeChat, {
+        replace: fromUrl !== activeChat && fromUrl == null,
+      });
+      return;
+    }
+    if (fromUrl != null && !chats.some((chat) => chat.id === fromUrl)) {
+      setChatPath(null, { replace: true });
+    }
+  }, [activeChat, chats]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const fromUrl = chatIdFromPath();
+      if (fromUrl != null && chats.some((chat) => chat.id === fromUrl)) {
+        setActiveChat(fromUrl);
+      } else {
+        setActiveChat(null);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [chats]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const createNewChat = useCallback(() => {
+    if (isSending) return;
+    const newChat = createChat(chatsRef.current.length);
+    setChats((prev) => [...prev, newChat]);
+    setActiveChat(newChat.id);
+    setChatPath(newChat.id);
+  }, [isSending]);
+
+  const selectChat = useCallback(
+    (id) => {
+      if (isSending || renamingId != null) return;
+      setActiveChat(id);
+      setChatPath(id);
+    },
+    [isSending, renamingId]
+  );
+
+  const startRename = useCallback(
+    (chat, e) => {
+      e?.stopPropagation();
+      if (isSending) return;
+      setRenamingId(chat.id);
+      setRenameDraft(chat.title);
+    },
+    [isSending]
+  );
+
+  const cancelRename = useCallback(() => {
+    setRenamingId(null);
+    setRenameDraft("");
+  }, []);
+
+  const commitRename = useCallback(() => {
+    const nextTitle = renameDraft.trim();
+    if (!renamingId) return;
+    if (!nextTitle) {
+      cancelRename();
+      return;
+    }
+    setChats((prevChats) =>
+      prevChats.map((chat) =>
+        chat.id === renamingId
+          ? { ...chat, title: nextTitle, titleLocked: true }
+          : chat
+      )
+    );
+    cancelRename();
+  }, [cancelRename, renameDraft, renamingId]);
+
+  const deleteChat = useCallback(
+    (id, e) => {
+      e?.stopPropagation();
+      if (isSending) return;
+
+      const target = chatsRef.current.find((chat) => chat.id === id);
+      const label = target?.title || "this chat";
+      if (!window.confirm(`Delete “${label}”?`)) return;
+
+      setChats((prevChats) => prevChats.filter((chat) => chat.id !== id));
+      forgetChatFromGlobalMemory(id);
+      if (activeChat === id) {
+        setActiveChat(null);
+        setChatPath(null);
+      }
+      if (renamingId === id) cancelRename();
+    },
+    [activeChat, cancelRename, isSending, renamingId]
+  );
+
+  const clearChatMemory = useCallback(
+    (id, e) => {
+      e?.stopPropagation();
+      if (isSending) return;
+      forgetChatFromGlobalMemory(id);
+      setChats((prevChats) =>
+        prevChats.map((chat) =>
+          chat.id === id ? { ...chat, memory: emptyMemory() } : chat
+        )
+      );
+    },
+    [isSending]
+  );
+
+  const stopGeneration = useCallback(() => {
+    abortControllerRef.current?.abort();
+  }, []);
+
+  const maybeCompress = useCallback(
+    async (chatAfterReply, chatId) => {
+      const compressionPlan = getCompressionPlan(chatAfterReply);
+      if (!compressionPlan.shouldCompress) return;
+
+      const compressed = await compressConversationContext({
+        previousSummary: compressionPlan.previousSummary,
+        messages: compressionPlan.pending,
+      });
+      if (compressed.usage) reportUsage(compressed.usage);
+      if (!compressed.summary) return;
+
+      setChats((prevChats) =>
+        prevChats.map((chat) =>
+          chat.id === chatId
+            ? {
+                ...chat,
+                memory: {
+                  ...chat.memory,
+                  summary: compressed.summary,
+                  compressedSummary: compressed.summary,
+                  compressedThroughId: compressionPlan.lastPendingId,
+                  lastCompressedAt: new Date().toISOString(),
+                  lastCompressedPendingTokens: compressionPlan.pendingTokens,
+                },
+              }
+            : chat
+        )
+      );
+      setContextMeta((prev) =>
+        prev
+          ? {
+              ...prev,
+              usedCompressedSummary: true,
+              compressionRan: true,
+              compressionPendingTokens: compressionPlan.pendingTokens,
+            }
+          : prev
+      );
+    },
+    [reportUsage]
+  );
+
+  const runAssistantStream = useCallback(
+    async ({
+      chatId,
+      currentChat,
+      userMessage,
+      nextMessages,
+      assistantMessageId,
+      request,
+      isFirstUserMessage,
+      titlePromise,
+    }) => {
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      setIsSending(true);
+
+      try {
+        const [completion, titleResult] = await Promise.all([
+          streamChatCompletion(request.messages, {
+            signal: controller.signal,
+            onDelta: (_delta, full) => {
+              setChats((prevChats) =>
+                prevChats.map((chat) =>
+                  chat.id === chatId
+                    ? {
+                        ...chat,
+                        messages: chat.messages.map((message) =>
+                          message.id === assistantMessageId
+                            ? { ...message, content: full, streaming: true }
+                            : message
+                        ),
+                      }
+                    : chat
+                )
+              );
+            },
+          }),
+          titlePromise,
+        ]);
+
+        reportUsage(completion.usage);
+        if (titleResult?.usage) reportUsage(titleResult.usage);
+
+        const title = titleResult?.title ?? null;
+        const messageUsage = toMessageUsage(completion.usage);
+
+        setChats((prevChats) =>
+          prevChats.map((chat) =>
+            chat.id === chatId
+              ? {
+                  ...chat,
+                  ...(title && !chat.titleLocked ? { title } : {}),
+                  memory: request.memory,
+                  messages: chat.messages.map((message) =>
+                    message.id === assistantMessageId
+                      ? {
+                          ...message,
+                          content: completion.content,
+                          streaming: false,
+                          stopped: false,
+                          usage: messageUsage,
+                        }
+                      : message
+                  ),
+                }
+              : chat
+          )
+        );
+
+        const resolvedTitle =
+          title && !currentChat.titleLocked
+            ? title
+            : isFirstUserMessage
+              ? "New chat"
+              : currentChat.title;
+
+        rememberChatMessages(
+          { id: chatId, title: resolvedTitle },
+          [userMessage, createMessage("assistant", completion.content)],
+          { priorMessages: nextMessages }
+        );
+
+        const chatAfterReply = {
+          ...currentChat,
+          ...(title && !currentChat.titleLocked ? { title } : {}),
+          memory: request.memory,
+          messages: [
+            ...nextMessages,
+            createMessage("assistant", completion.content, {
+              id: assistantMessageId,
+              usage: messageUsage,
+            }),
+          ],
+        };
+        await maybeCompress(chatAfterReply, chatId);
+      } catch (err) {
+        if (err instanceof RequestCanceledError || err?.canceled) {
+          setChats((prevChats) =>
+            prevChats.map((chat) =>
+              chat.id === chatId
+                ? {
+                    ...chat,
+                    messages: chat.messages.map((message) => {
+                      if (message.id !== assistantMessageId) return message;
+                      if (!message.content?.trim()) {
+                        return {
+                          ...message,
+                          role: "assistant",
+                          content: "Generation stopped.",
+                          streaming: false,
+                          stopped: true,
+                        };
+                      }
+                      return {
+                        ...message,
+                        streaming: false,
+                        stopped: true,
+                      };
+                    }),
+                  }
+                : chat
+            )
+          );
+          return;
+        }
+
+        console.error("Error streaming chat completion:", err);
+        const message = getErrorMessage(err);
+        setChats((prevChats) =>
+          prevChats.map((chat) =>
+            chat.id === chatId
+              ? {
+                  ...chat,
+                  messages: chat.messages.map((msg) =>
+                    msg.id === assistantMessageId
+                      ? createMessage("error", message, {
+                          id: assistantMessageId,
+                        })
+                      : msg
+                  ),
+                }
+              : chat
+          )
+        );
+
+        if (isFirstUserMessage && titlePromise) {
+          const titleResult = await titlePromise;
+          if (titleResult?.usage) reportUsage(titleResult.usage);
+          if (titleResult?.title) {
+            setChats((prevChats) =>
+              prevChats.map((chat) =>
+                chat.id === chatId && !chat.titleLocked
+                  ? { ...chat, title: titleResult.title }
+                  : chat
+              )
+            );
+          }
+        }
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        setIsSending(false);
+      }
+    },
+    [maybeCompress, reportUsage]
+  );
+
+  const sendMessage = useCallback(
+    async (rawInput) => {
+      const trimmed = String(rawInput || "").trim();
+      if (!activeChat || !trimmed || isSending) return;
+
+      const currentChat = chatsRef.current.find((chat) => chat.id === activeChat);
+      if (!currentChat) return;
+
+      const userMessage = createMessage("user", trimmed);
+      const assistantMessage = createMessage("assistant", "", {
+        streaming: true,
+      });
+      const nextMessages = [...currentChat.messages, userMessage];
+      const isFirstUserMessage =
+        currentChat.messages.filter((m) => m.role !== "system").length === 0;
+      const chatId = activeChat;
+      const request = buildApiMessages(currentChat, userMessage);
+
+      setContextMeta(request.contextMeta || null);
+      setLastRequest({
+        chatId,
+        messages: request.messages,
+        contextMeta: request.contextMeta || null,
+      });
+      setUserInput("");
+
+      setChats((prevChats) =>
+        prevChats.map((chat) =>
+          chat.id === chatId
+            ? {
+                ...chat,
+                title: isFirstUserMessage ? "New chat" : chat.title,
+                memory: request.memory,
+                messages: [...nextMessages, assistantMessage],
+              }
+            : chat
+        )
+      );
+
+      const titlePromise = isFirstUserMessage
+        ? generateChatTitle(trimmed)
+        : Promise.resolve(null);
+
+      await runAssistantStream({
+        chatId,
+        currentChat,
+        userMessage,
+        nextMessages,
+        assistantMessageId: assistantMessage.id,
+        request,
+        isFirstUserMessage,
+        titlePromise,
+      });
+    },
+    [activeChat, isSending, runAssistantStream]
+  );
+
+  const regenerateLastReply = useCallback(async () => {
+    if (!activeChat || isSending) return;
+
+    const currentChat = chatsRef.current.find((chat) => chat.id === activeChat);
+    if (!currentChat) return;
+
+    const conversation = currentChat.messages.filter(
+      (message) => message.role !== "system"
+    );
+    const last = conversation[conversation.length - 1];
+    if (!last || last.role !== "assistant" || last.streaming) return;
+
+    const lastUser = [...conversation]
+      .reverse()
+      .find((message) => message.role === "user");
+    if (!lastUser) return;
+
+    const messagesWithoutLastAssistant = currentChat.messages.slice(0, -1);
+    const baseChat = {
+      ...currentChat,
+      messages: messagesWithoutLastAssistant,
+    };
+    const assistantMessage = createMessage("assistant", "", {
+      streaming: true,
+    });
+    const request = buildApiMessages(baseChat, lastUser);
+    const chatId = activeChat;
+
+    setContextMeta(request.contextMeta || null);
+    setLastRequest({
+      chatId,
+      messages: request.messages,
+      contextMeta: request.contextMeta || null,
+    });
+
+    setChats((prevChats) =>
+      prevChats.map((chat) =>
+        chat.id === chatId
+          ? {
+              ...chat,
+              memory: request.memory,
+              messages: [...messagesWithoutLastAssistant, assistantMessage],
+            }
+          : chat
+      )
+    );
+
+    await runAssistantStream({
+      chatId,
+      currentChat: baseChat,
+      userMessage: lastUser,
+      nextMessages: messagesWithoutLastAssistant,
+      assistantMessageId: assistantMessage.id,
+      request,
+      isFirstUserMessage: false,
+      titlePromise: Promise.resolve(null),
+    });
+  }, [activeChat, isSending, runAssistantStream]);
+
+  const activeChatRecord =
+    chats.find((chat) => chat.id === activeChat) || null;
+  const activeMessages =
+    activeChatRecord?.messages.filter((msg) => msg.role !== "system") ?? [];
+  const canRegenerate =
+    !isSending &&
+    activeMessages.length > 0 &&
+    activeMessages[activeMessages.length - 1]?.role === "assistant" &&
+    !activeMessages[activeMessages.length - 1]?.streaming;
+
+  return {
+    chats,
+    activeChat,
+    activeChatRecord,
+    activeMessages,
+    userInput,
+    setUserInput,
+    isSending,
+    contextMeta,
+    lastRequest,
+    showContextPreview,
+    setShowContextPreview,
+    renamingId,
+    renameDraft,
+    setRenameDraft,
+    createNewChat,
+    selectChat,
+    startRename,
+    cancelRename,
+    commitRename,
+    deleteChat,
+    clearChatMemory,
+    sendMessage,
+    stopGeneration,
+    regenerateLastReply,
+    canRegenerate,
+  };
+}

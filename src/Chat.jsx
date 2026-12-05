@@ -1,73 +1,60 @@
-import React, { useState, useEffect, useRef } from "react";
-import { fetchChatCompletion, generateChatTitle } from "./chatService";
+import React, { useEffect, useRef, useState } from "react";
+import { useChatSession } from "./chat/useChatSession";
+import {
+  loadSidebarWidth,
+  saveSidebarWidth,
+} from "./chat/storage";
+import { SIDEBAR_WIDTH } from "./chat/constants";
 import MarkdownMessage from "./MarkdownMessage";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
-function getErrorMessage(error) {
-  return (
-    error?.response?.data?.error?.message ||
-    error?.message ||
-    "Something went wrong. Please try again."
-  );
-}
-
-function toApiMessages(messages) {
-  return messages
-    .filter(
-      (msg) =>
-        msg.role === "system" || msg.role === "user" || msg.role === "assistant"
-    )
-    .map(({ role, content }) => ({ role, content }));
-}
-
-function chatIdFromPath() {
-  const match = window.location.pathname.match(/^\/c\/(\d+)$/);
-  return match ? Number(match[1]) : null;
-}
-
-function setChatPath(id, { replace = false } = {}) {
-  const next = id == null ? "/" : `/c/${id}`;
-  if (window.location.pathname === next) return;
-  window.history[replace ? "replaceState" : "pushState"]({}, "", next);
-}
-
 const ChatApp = ({ onUsageChange }) => {
-  const reportUsage = (usage) => {
-    if (usage && onUsageChange) onUsageChange(usage);
-  };
+  const {
+    chats,
+    activeChat,
+    activeMessages,
+    userInput,
+    setUserInput,
+    isSending,
+    contextMeta,
+    lastRequest,
+    showContextPreview,
+    setShowContextPreview,
+    renamingId,
+    renameDraft,
+    setRenameDraft,
+    createNewChat,
+    selectChat,
+    startRename,
+    cancelRename,
+    commitRename,
+    deleteChat,
+    clearChatMemory,
+    sendMessage,
+    stopGeneration,
+    regenerateLastReply,
+    canRegenerate,
+  } = useChatSession({ onUsageChange });
 
-  const [chats, setChats] = useState(() => {
-    return JSON.parse(localStorage.getItem("chats")) || [];
-  });
-  const [activeChat, setActiveChat] = useState(() => {
-    const fromUrl = chatIdFromPath();
-    if (fromUrl == null) return null;
-    const saved = JSON.parse(localStorage.getItem("chats")) || [];
-    return saved.some((chat) => chat.id === fromUrl) ? fromUrl : null;
-  });
-  const [userInput, setUserInput] = useState("");
-  const [isSending, setIsSending] = useState(false);
-  const [renamingId, setRenamingId] = useState(null);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [sidebarWidth, setSidebarWidth] = useState(() => {
-    const saved = Number(localStorage.getItem("sidebarWidth"));
-    return Number.isFinite(saved) && saved >= 180 ? saved : 260;
-  });
+  const [sidebarWidth, setSidebarWidth] = useState(() => loadSidebarWidth());
   const [isResizing, setIsResizing] = useState(false);
   const messagesEndRef = useRef(null);
   const renameInputRef = useRef(null);
 
   useEffect(() => {
-    localStorage.setItem("sidebarWidth", String(sidebarWidth));
+    saveSidebarWidth(sidebarWidth);
   }, [sidebarWidth]);
 
   useEffect(() => {
     if (!isResizing) return;
 
     const onMove = (e) => {
-      const next = Math.min(480, Math.max(180, e.clientX));
+      const next = Math.min(
+        SIDEBAR_WIDTH.max,
+        Math.max(SIDEBAR_WIDTH.min, e.clientX)
+      );
       setSidebarWidth(next);
     };
     const onUp = () => setIsResizing(false);
@@ -93,207 +80,17 @@ const ChatApp = ({ onUsageChange }) => {
   }, [renamingId]);
 
   useEffect(() => {
-    localStorage.setItem("chats", JSON.stringify(chats));
-  }, [chats]);
-
-  useEffect(() => {
-    const fromUrl = chatIdFromPath();
-    if (activeChat != null && chats.some((chat) => chat.id === activeChat)) {
-      setChatPath(activeChat, { replace: fromUrl !== activeChat && fromUrl == null });
-      return;
-    }
-    if (fromUrl != null && !chats.some((chat) => chat.id === fromUrl)) {
-      setChatPath(null, { replace: true });
-    }
-  }, [activeChat, chats]);
-
-  useEffect(() => {
-    const onPopState = () => {
-      const fromUrl = chatIdFromPath();
-      if (fromUrl != null && chats.some((chat) => chat.id === fromUrl)) {
-        setActiveChat(fromUrl);
-      } else {
-        setActiveChat(null);
-      }
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, [chats]);
-
-  useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chats, activeChat, isSending]);
+  }, [chats, activeChat, isSending, activeMessages]);
 
-  const createNewChat = () => {
-    const newChat = {
-      id: Date.now(),
-      title: `Chat ${chats.length + 1}`,
-      messages: [{ role: "system", content: "You are a helpful assistant." }],
-    };
-    setChats([...chats, newChat]);
-    setActiveChat(newChat.id);
-    setChatPath(newChat.id);
-  };
-
-  const selectChat = (id) => {
-    if (isSending || renamingId != null) return;
-    setActiveChat(id);
-    setChatPath(id);
-  };
-
-  const startRename = (chat, e) => {
-    e?.stopPropagation();
-    if (isSending) return;
-    setRenamingId(chat.id);
-    setRenameDraft(chat.title);
-  };
-
-  const cancelRename = () => {
-    setRenamingId(null);
-    setRenameDraft("");
-  };
-
-  const commitRename = () => {
-    const nextTitle = renameDraft.trim();
-    if (!renamingId) return;
-
-    if (!nextTitle) {
-      cancelRename();
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (isSending) {
+      stopGeneration();
       return;
     }
-
-    setChats((prevChats) =>
-      prevChats.map((chat) =>
-        chat.id === renamingId
-          ? { ...chat, title: nextTitle, titleLocked: true }
-          : chat
-      )
-    );
-    cancelRename();
+    sendMessage(userInput);
   };
-
-  const deleteChat = (id, e) => {
-    e?.stopPropagation();
-    if (isSending) return;
-
-    const target = chats.find((chat) => chat.id === id);
-    const label = target?.title || "this chat";
-    if (!window.confirm(`Delete “${label}”?`)) return;
-
-    setChats((prevChats) => prevChats.filter((chat) => chat.id !== id));
-    if (activeChat === id) {
-      setActiveChat(null);
-      setChatPath(null);
-    }
-    if (renamingId === id) cancelRename();
-  };
-
-  const handleSendMessage = async (e) => {
-    e.preventDefault();
-    if (!activeChat || !userInput.trim() || isSending) return;
-
-    const trimmed = userInput.trim();
-    const userMessage = { role: "user", content: trimmed };
-    const currentChat = chats.find((chat) => chat.id === activeChat);
-    const nextMessages = [...currentChat.messages, userMessage];
-    const messagesForApi = toApiMessages(nextMessages);
-    const isFirstUserMessage =
-      currentChat.messages.filter((m) => m.role !== "system").length === 0;
-    const chatId = activeChat;
-
-    setChats((prevChats) =>
-      prevChats.map((chat) =>
-        chat.id === chatId
-          ? {
-              ...chat,
-              title: isFirstUserMessage ? "New chat" : chat.title,
-              messages: nextMessages,
-            }
-          : chat
-      )
-    );
-    setUserInput("");
-    setIsSending(true);
-
-    const titlePromise = isFirstUserMessage
-      ? generateChatTitle(trimmed)
-      : Promise.resolve(null);
-
-    try {
-      const [completion, titleResult] = await Promise.all([
-        fetchChatCompletion(messagesForApi),
-        titlePromise,
-      ]);
-
-      reportUsage(completion.usage);
-      if (titleResult?.usage) reportUsage(titleResult.usage);
-
-      const title = titleResult?.title ?? null;
-
-      setChats((prevChats) =>
-        prevChats.map((chat) =>
-          chat.id === chatId
-            ? {
-                ...chat,
-                ...(title && !chat.titleLocked ? { title } : {}),
-                messages: [
-                  ...chat.messages,
-                  {
-                    role: "assistant",
-                    content: completion.content,
-                    usage: completion.usage
-                      ? {
-                          total: completion.usage.lastRequestTokens,
-                          prompt: completion.usage.promptTokens,
-                          completion: completion.usage.completionTokens,
-                        }
-                      : null,
-                  },
-                ],
-              }
-            : chat
-        )
-      );
-    } catch (err) {
-      console.error("Error fetching chat completion:", err);
-      const message = getErrorMessage(err);
-
-      setChats((prevChats) =>
-        prevChats.map((chat) =>
-          chat.id === chatId
-            ? {
-                ...chat,
-                messages: [
-                  ...chat.messages,
-                  { role: "error", content: message },
-                ],
-              }
-            : chat
-        )
-      );
-
-      if (isFirstUserMessage) {
-        const titleResult = await titlePromise;
-        if (titleResult?.usage) reportUsage(titleResult.usage);
-        if (titleResult?.title) {
-          setChats((prevChats) =>
-            prevChats.map((chat) =>
-              chat.id === chatId && !chat.titleLocked
-                ? { ...chat, title: titleResult.title }
-                : chat
-            )
-          );
-        }
-      }
-    } finally {
-      setIsSending(false);
-    }
-  };
-
-  const activeMessages =
-    chats
-      .find((chat) => chat.id === activeChat)
-      ?.messages.filter((msg) => msg.role !== "system") ?? [];
 
   return (
     <div className={`flex h-[calc(100vh-3.5rem)] ${isResizing ? "select-none" : ""}`}>
@@ -366,6 +163,16 @@ const ChatApp = ({ onUsageChange }) => {
                   <button
                     type="button"
                     className="mr-1 shrink-0 rounded px-1.5 py-1 text-xs opacity-0 group-hover:opacity-100 hover:bg-black/10"
+                    onClick={(e) => clearChatMemory(chat.id, e)}
+                    disabled={isSending}
+                    aria-label={`Forget memory for ${chat.title}`}
+                    title="Forget Memory"
+                  >
+                    ⌫
+                  </button>
+                  <button
+                    type="button"
+                    className="mr-1 shrink-0 rounded px-1.5 py-1 text-xs opacity-0 group-hover:opacity-100 hover:bg-black/10"
                     onClick={(e) => deleteChat(chat.id, e)}
                     disabled={isSending}
                     aria-label={`Delete ${chat.title}`}
@@ -384,8 +191,8 @@ const ChatApp = ({ onUsageChange }) => {
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize sidebar"
-        aria-valuemin={180}
-        aria-valuemax={480}
+        aria-valuemin={SIDEBAR_WIDTH.min}
+        aria-valuemax={SIDEBAR_WIDTH.max}
         aria-valuenow={sidebarWidth}
         tabIndex={0}
         onPointerDown={(e) => {
@@ -395,11 +202,15 @@ const ChatApp = ({ onUsageChange }) => {
         onKeyDown={(e) => {
           if (e.key === "ArrowLeft") {
             e.preventDefault();
-            setSidebarWidth((w) => Math.max(180, w - 16));
+            setSidebarWidth((w) =>
+              Math.max(SIDEBAR_WIDTH.min, w - SIDEBAR_WIDTH.step)
+            );
           }
           if (e.key === "ArrowRight") {
             e.preventDefault();
-            setSidebarWidth((w) => Math.min(480, w + 16));
+            setSidebarWidth((w) =>
+              Math.min(SIDEBAR_WIDTH.max, w + SIDEBAR_WIDTH.step)
+            );
           }
         }}
         className={`w-1 shrink-0 cursor-col-resize bg-border hover:bg-ring/60 active:bg-ring ${
@@ -421,7 +232,7 @@ const ChatApp = ({ onUsageChange }) => {
                 if (msg.role === "error") {
                   return (
                     <div
-                      key={index}
+                      key={msg.id || index}
                       className="rounded-lg border border-destructive/40 bg-destructive/10 text-destructive px-3 py-2 text-sm mr-8"
                       role="alert"
                     >
@@ -431,9 +242,13 @@ const ChatApp = ({ onUsageChange }) => {
                   );
                 }
 
+                const isLastAssistant =
+                  msg.role === "assistant" &&
+                  index === activeMessages.length - 1;
+
                 return (
                   <div
-                    key={index}
+                    key={msg.id || index}
                     className={`group/msg relative rounded-lg px-3 py-2 text-sm text-left overflow-x-auto ${
                       msg.role === "user"
                         ? "bg-primary text-primary-foreground ml-8"
@@ -446,59 +261,163 @@ const ChatApp = ({ onUsageChange }) => {
                     }
                   >
                     <div className="text-xs font-medium opacity-70 mb-1 capitalize flex items-center justify-between gap-2">
-                      <span>{msg.role}</span>
-                      {msg.usage && (
-                        <span className="font-normal opacity-0 group-hover/msg:opacity-70 transition-opacity tabular-nums">
-                          {msg.usage.total} tok
-                        </span>
-                      )}
+                      <span>
+                        {msg.role}
+                        {msg.streaming ? " · streaming" : ""}
+                        {msg.stopped ? " · stopped" : ""}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {msg.usage && (
+                          <span className="font-normal opacity-0 group-hover/msg:opacity-70 transition-opacity tabular-nums">
+                            {msg.usage.total} tok
+                          </span>
+                        )}
+                        {isLastAssistant && canRegenerate && (
+                          <button
+                            type="button"
+                            className="font-normal opacity-0 group-hover/msg:opacity-70 hover:opacity-100 transition-opacity"
+                            onClick={regenerateLastReply}
+                          >
+                            Regenerate
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <MarkdownMessage
-                      content={msg.content}
-                      className={
-                        msg.role === "user" ? "markdown-body--on-primary" : ""
-                      }
-                    />
+                    {msg.streaming && !msg.content ? (
+                      <span className="inline-flex items-center gap-1 text-muted-foreground">
+                        Thinking
+                        <span className="typing-dots">
+                          <span>.</span>
+                          <span>.</span>
+                          <span>.</span>
+                        </span>
+                      </span>
+                    ) : (
+                      <MarkdownMessage
+                        content={msg.content}
+                        className={
+                          msg.role === "user" ? "markdown-body--on-primary" : ""
+                        }
+                      />
+                    )}
                   </div>
                 );
               })}
-
-            {isSending && (
-              <div
-                className="bg-background border rounded-lg px-3 py-2 text-sm mr-8 text-muted-foreground"
-                aria-live="polite"
-              >
-                <div className="text-xs font-medium mb-1">Assistant</div>
-                <span className="inline-flex items-center gap-1">
-                  Thinking
-                  <span className="typing-dots">
-                    <span>.</span>
-                    <span>.</span>
-                    <span>.</span>
-                  </span>
-                </span>
-              </div>
-            )}
 
             <div ref={messagesEndRef} />
           </CardContent>
         </Card>
 
         {activeChat && (
-          <form onSubmit={handleSendMessage} className="flex gap-2 mt-4">
-            <Input
-              type="text"
-              value={userInput}
-              onChange={(e) => setUserInput(e.target.value)}
-              placeholder={isSending ? "Waiting for reply…" : "Type your message..."}
-              className="flex-grow"
-              disabled={isSending}
-              autoFocus
-            />
-            <Button type="submit" disabled={isSending || !userInput.trim()}>
-              {isSending ? "Sending…" : "Send"}
-            </Button>
-          </form>
+          <>
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <button
+                type="button"
+                className="rounded border px-2 py-1 hover:bg-muted disabled:opacity-50"
+                onClick={() => setShowContextPreview((v) => !v)}
+                disabled={!lastRequest || lastRequest.chatId !== activeChat}
+              >
+                {showContextPreview ? "Hide context" : "Show context"}
+              </button>
+              {canRegenerate && (
+                <button
+                  type="button"
+                  className="rounded border px-2 py-1 hover:bg-muted"
+                  onClick={regenerateLastReply}
+                >
+                  Regenerate
+                </button>
+              )}
+            </div>
+            {(contextMeta?.retrievedCount > 0 ||
+              contextMeta?.usedCompressedSummary ||
+              contextMeta?.compressionRan) && (
+              <div className="mt-2 text-xs text-muted-foreground">
+                {contextMeta?.retrievedCount > 0 && (
+                  <>
+                    Used {contextMeta.retrievedCount}{" "}
+                    {contextMeta.retrievedCount === 1 ? "memory" : "memories"}
+                    {contextMeta.fromOtherChats > 0
+                      ? ` (${contextMeta.fromOtherChats} from other chats)`
+                      : ""}
+                    .{" "}
+                  </>
+                )}
+                {contextMeta?.compressionRan
+                  ? "Compressed older context for this chat."
+                  : contextMeta?.usedCompressedSummary
+                    ? "Using compressed chat memory."
+                    : null}
+              </div>
+            )}
+            {showContextPreview &&
+              lastRequest &&
+              lastRequest.chatId === activeChat && (
+                <div className="mt-2 max-h-48 overflow-auto rounded-md border bg-muted/40 p-2 text-xs">
+                  <div className="mb-2 flex flex-wrap gap-3 text-muted-foreground">
+                    <span>
+                      ~{lastRequest.contextMeta?.estimatedPromptTokens ?? "—"} prompt tok
+                    </span>
+                    <span>
+                      {lastRequest.contextMeta?.messageCount ??
+                        lastRequest.messages.length}{" "}
+                      msgs
+                    </span>
+                    <span>
+                      omitted {lastRequest.contextMeta?.omittedCount ?? 0}
+                    </span>
+                    <span>
+                      summary{" "}
+                      {lastRequest.contextMeta?.usedSummary ? "yes" : "no"}
+                    </span>
+                    <span>
+                      compressed{" "}
+                      {lastRequest.contextMeta?.usedCompressedSummary ||
+                      contextMeta?.compressionRan
+                        ? "yes"
+                        : "no"}
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {lastRequest.messages.map((message, index) => (
+                      <div
+                        key={`${message.role}-${index}`}
+                        className="rounded border bg-background p-2"
+                      >
+                        <div className="mb-1 font-medium capitalize text-muted-foreground">
+                          {message.role}
+                        </div>
+                        <pre className="whitespace-pre-wrap break-words font-sans text-[11px] leading-snug">
+                          {message.content}
+                        </pre>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            <form onSubmit={handleSubmit} className="flex gap-2 mt-2">
+              <Input
+                type="text"
+                value={userInput}
+                onChange={(e) => setUserInput(e.target.value)}
+                placeholder={
+                  isSending ? "Streaming… (Stop to cancel)" : "Type your message..."
+                }
+                className="flex-grow"
+                disabled={isSending}
+                autoFocus
+              />
+              {isSending ? (
+                <Button type="button" variant="secondary" onClick={stopGeneration}>
+                  Stop
+                </Button>
+              ) : (
+                <Button type="submit" disabled={!userInput.trim()}>
+                  Send
+                </Button>
+              )}
+            </form>
+          </>
         )}
       </main>
     </div>
