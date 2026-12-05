@@ -35,11 +35,6 @@ function Meter({ label, used, max, hint }) {
 export default function UsageMeter({ usage }) {
   if (!usage) return null;
 
-  const requestsUsed =
-    usage.remainingRequests != null && usage.dailyRequestLimit != null
-      ? usage.dailyRequestLimit - usage.remainingRequests
-      : usage.dailyRequests;
-
   const tpmUsed =
     usage.remainingTokensPerMinute != null && usage.tokensPerMinuteLimit != null
       ? usage.tokensPerMinuteLimit - usage.remainingTokensPerMinute
@@ -49,19 +44,19 @@ export default function UsageMeter({ usage }) {
     <div className="flex flex-wrap items-end gap-4">
       <Meter
         label="Requests / day"
-        used={requestsUsed}
+        used={usage.dailyRequests}
         max={usage.dailyRequestLimit}
         hint={
           usage.resetRequests
-            ? `Resets in ${usage.resetRequests}`
-            : "Free tier request budget (RPD)"
+            ? `Shared API-key counter. Groq window resets in ${usage.resetRequests}`
+            : "Shared across browsers for this API key (UTC day)"
         }
       />
       <Meter
         label="Tokens / day"
         used={usage.dailyTokens}
         max={usage.dailyTokenLimit}
-        hint="Tracked locally against free-tier TPD (200k). Groq headers only expose TPM."
+        hint="Shared across browsers for this API key against free-tier TPD (200k, UTC day)."
       />
       {tpmUsed != null && (
         <Meter

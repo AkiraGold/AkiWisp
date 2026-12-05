@@ -15,10 +15,9 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      "/api/groq": {
-        target: "https://api.groq.com",
+      "/api": {
+        target: "http://localhost:8787",
         changeOrigin: true,
-        rewrite: (p) => p.replace(/^\/api\/groq/, "/openai/v1"),
       },
     },
   },

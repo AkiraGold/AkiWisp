@@ -13,6 +13,8 @@ import { Input } from "@/components/ui/input";
 const ChatApp = ({ onUsageChange }) => {
   const {
     chats,
+    ready,
+    bootError,
     activeChat,
     activeMessages,
     userInput,
@@ -99,10 +101,16 @@ const ChatApp = ({ onUsageChange }) => {
         style={{ width: sidebarWidth }}
       >
         <h2 className="text-lg font-semibold mb-2">Chats</h2>
+        {!ready ? (
+          <p className="text-xs text-muted-foreground mb-2">Loading chats…</p>
+        ) : null}
+        {bootError ? (
+          <p className="text-xs text-destructive mb-2">{bootError}</p>
+        ) : null}
         <Button
           className="w-full my-2"
           onClick={createNewChat}
-          disabled={isSending}
+          disabled={isSending || !ready || Boolean(bootError)}
         >
           New Chat
         </Button>

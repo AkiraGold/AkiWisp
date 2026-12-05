@@ -1,6 +1,7 @@
 import {
   CHAT_STORAGE_KEY,
   DEFAULT_SYSTEM_PROMPT,
+  GLOBAL_MEMORY_KEY,
   SIDEBAR_WIDTH_STORAGE_KEY,
   SIDEBAR_WIDTH,
 } from "./constants";
@@ -55,7 +56,7 @@ function normalizeMemory(memory = {}) {
   };
 }
 
-function normalizeChat(chat, index) {
+export function normalizeChat(chat, index = 0) {
   if (!chat || typeof chat !== "object") return null;
   const messages = ensureSystemMessage(Array.isArray(chat.messages) ? chat.messages : []);
 
@@ -68,14 +69,20 @@ function normalizeChat(chat, index) {
   };
 }
 
-export function loadChats() {
+export function readLegacyLocalChats() {
   const stored = safeJsonParse(localStorage.getItem(CHAT_STORAGE_KEY) || "[]", []);
   if (!Array.isArray(stored)) return [];
   return stored.map(normalizeChat).filter(Boolean);
 }
 
-export function saveChats(chats) {
-  localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chats));
+export function readLegacyLocalMemory() {
+  const stored = safeJsonParse(localStorage.getItem(GLOBAL_MEMORY_KEY) || "[]", []);
+  return Array.isArray(stored) ? stored : [];
+}
+
+export function clearLegacyLocalData() {
+  localStorage.removeItem(CHAT_STORAGE_KEY);
+  localStorage.removeItem(GLOBAL_MEMORY_KEY);
 }
 
 export function loadSidebarWidth() {

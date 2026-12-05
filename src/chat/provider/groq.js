@@ -1,9 +1,7 @@
-import { DAILY_USAGE_KEY, FREE_RPD, FREE_TPD, FREE_TPM, MODEL } from "../constants";
+import { FREE_RPD, FREE_TPD, FREE_TPM, MODEL } from "../constants";
+import { fetchUsage } from "../api";
 
-const API_KEY = import.meta.env.VITE_GROQ_API_KEY;
-const API_URL = import.meta.env.DEV
-  ? "/api/groq/chat/completions"
-  : "https://api.groq.com/openai/v1/chat/completions";
+const API_URL = "/api/chat/completions";
 
 export class RequestCanceledError extends Error {
   constructor(message = "Request canceled") {
@@ -13,111 +11,25 @@ export class RequestCanceledError extends Error {
   }
 }
 
-function requireApiKey() {
-  if (!API_KEY) {
-    throw new Error(
-      "Missing VITE_GROQ_API_KEY. Add it to a .env file and restart the dev server."
-    );
-  }
-}
-
-function utcDayKey() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function readDailyUsage() {
+export async function getStoredUsageSnapshot() {
   try {
-    const raw = JSON.parse(localStorage.getItem(DAILY_USAGE_KEY) || "null");
-    if (raw?.day === utcDayKey()) return raw;
+    return await fetchUsage();
   } catch {
-    /* ignore */
+    return {
+      lastRequestTokens: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      dailyTokens: 0,
+      dailyTokenLimit: FREE_TPD,
+      dailyRequests: 0,
+      dailyRequestLimit: FREE_RPD,
+      remainingRequests: null,
+      tokensPerMinuteLimit: FREE_TPM,
+      remainingTokensPerMinute: null,
+      resetRequests: null,
+      resetTokens: null,
+    };
   }
-  return { day: utcDayKey(), tokens: 0, requests: 0 };
-}
-
-function writeDailyUsage(next) {
-  localStorage.setItem(DAILY_USAGE_KEY, JSON.stringify(next));
-  return next;
-}
-
-function headerMap(headers) {
-  if (!headers) return {};
-  if (typeof headers.get === "function") {
-    const out = {};
-    headers.forEach((value, key) => {
-      out[key] = value;
-      out[key.toLowerCase()] = value;
-    });
-    return out;
-  }
-  return headers;
-}
-
-function parseRateLimit(headers = {}) {
-  const map = headerMap(headers);
-  const num = (key) => {
-    const value = map[key] ?? map[key.toLowerCase()];
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  };
-
-  return {
-    limitRequests: num("x-ratelimit-limit-requests"),
-    remainingRequests: num("x-ratelimit-remaining-requests"),
-    limitTokensPerMinute: num("x-ratelimit-limit-tokens"),
-    remainingTokensPerMinute: num("x-ratelimit-remaining-tokens"),
-    resetRequests: map["x-ratelimit-reset-requests"] || map["X-RateLimit-Reset-Requests"] || null,
-    resetTokens: map["x-ratelimit-reset-tokens"] || map["X-RateLimit-Reset-Tokens"] || null,
-  };
-}
-
-function buildUsageMeta({ usage = {}, headers = {}, countRequest = true } = {}) {
-  const totalTokens = Number(usage.total_tokens) || 0;
-  const rateLimit = parseRateLimit(headers);
-  const daily = readDailyUsage();
-  const nextDaily = countRequest
-    ? writeDailyUsage({
-        day: utcDayKey(),
-        tokens: daily.tokens + totalTokens,
-        requests: daily.requests + 1,
-      })
-    : daily;
-
-  return {
-    lastRequestTokens: totalTokens,
-    promptTokens: Number(usage.prompt_tokens) || 0,
-    completionTokens: Number(usage.completion_tokens) || 0,
-    dailyTokens: nextDaily.tokens,
-    dailyTokenLimit: FREE_TPD,
-    dailyRequests:
-      rateLimit.limitRequests != null
-        ? rateLimit.limitRequests - (rateLimit.remainingRequests ?? 0)
-        : nextDaily.requests,
-    dailyRequestLimit: rateLimit.limitRequests ?? FREE_RPD,
-    remainingRequests: rateLimit.remainingRequests,
-    tokensPerMinuteLimit: rateLimit.limitTokensPerMinute ?? FREE_TPM,
-    remainingTokensPerMinute: rateLimit.remainingTokensPerMinute,
-    resetRequests: rateLimit.resetRequests,
-    resetTokens: rateLimit.resetTokens,
-  };
-}
-
-export function getStoredUsageSnapshot() {
-  const daily = readDailyUsage();
-  return {
-    lastRequestTokens: 0,
-    promptTokens: 0,
-    completionTokens: 0,
-    dailyTokens: daily.tokens,
-    dailyTokenLimit: FREE_TPD,
-    dailyRequests: daily.requests,
-    dailyRequestLimit: FREE_RPD,
-    remainingRequests: null,
-    tokensPerMinuteLimit: FREE_TPM,
-    remainingTokensPerMinute: null,
-    resetRequests: null,
-    resetTokens: null,
-  };
 }
 
 export function getErrorMessage(error) {
@@ -133,17 +45,15 @@ export function getErrorMessage(error) {
 }
 
 async function postChat(messages, extras = {}, { signal } = {}) {
-  requireApiKey();
-
   const response = await fetch(API_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${API_KEY}`,
     },
     body: JSON.stringify({
       model: MODEL,
       messages,
+      enable_tools: false,
       ...extras,
     }),
     signal,
@@ -152,7 +62,7 @@ async function postChat(messages, extras = {}, { signal } = {}) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message =
-      data?.error?.message || `Groq request failed (${response.status})`;
+      data?.error?.message || `Chat request failed (${response.status})`;
     const error = new Error(message);
     error.status = response.status;
     error.error = data?.error;
@@ -161,7 +71,7 @@ async function postChat(messages, extras = {}, { signal } = {}) {
 
   return {
     content: data.choices?.[0]?.message?.content || "",
-    usage: buildUsageMeta({ usage: data.usage, headers: response.headers }),
+    usage: data.app_usage || null,
   };
 }
 
@@ -173,21 +83,18 @@ export async function streamChatCompletion(
   messages,
   { signal, onDelta } = {}
 ) {
-  requireApiKey();
-
   let response;
   try {
     response = await fetch(API_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${API_KEY}`,
       },
       body: JSON.stringify({
         model: MODEL,
         messages,
         stream: true,
-        stream_options: { include_usage: true },
+        enable_tools: true,
       }),
       signal,
     });
@@ -201,7 +108,7 @@ export async function streamChatCompletion(
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     const message =
-      data?.error?.message || `Groq request failed (${response.status})`;
+      data?.error?.message || `Chat request failed (${response.status})`;
     const error = new Error(message);
     error.status = response.status;
     error.error = data?.error;
@@ -216,7 +123,7 @@ export async function streamChatCompletion(
   const decoder = new TextDecoder();
   let buffer = "";
   let content = "";
-  let usagePayload = null;
+  let appUsage = null;
 
   const consumeEvent = (rawEvent) => {
     const lines = rawEvent.split("\n");
@@ -234,14 +141,21 @@ export async function streamChatCompletion(
         continue;
       }
 
+      if (parsed?.error?.message) {
+        throw new Error(parsed.error.message);
+      }
+
+      if (parsed?.type === "tool_trace") continue;
+
+      if (parsed?.type === "app_usage" && parsed.usage) {
+        appUsage = parsed.usage;
+        continue;
+      }
+
       const delta = parsed?.choices?.[0]?.delta?.content;
       if (typeof delta === "string" && delta) {
         content += delta;
         onDelta?.(delta, content);
-      }
-
-      if (parsed?.usage) {
-        usagePayload = parsed.usage;
       }
     }
     return false;
@@ -261,14 +175,7 @@ export async function streamChatCompletion(
           await reader.cancel().catch(() => {});
           return {
             content,
-            usage: buildUsageMeta({
-              usage: usagePayload || {
-                prompt_tokens: 0,
-                completion_tokens: Math.ceil(content.length / 4),
-                total_tokens: Math.ceil(content.length / 4),
-              },
-              headers: response.headers,
-            }),
+            usage: appUsage,
             canceled: false,
           };
         }
@@ -288,14 +195,7 @@ export async function streamChatCompletion(
 
   return {
     content,
-    usage: buildUsageMeta({
-      usage: usagePayload || {
-        prompt_tokens: 0,
-        completion_tokens: Math.ceil(content.length / 4),
-        total_tokens: Math.ceil(content.length / 4),
-      },
-      headers: response.headers,
-    }),
+    usage: appUsage,
     canceled: false,
   };
 }

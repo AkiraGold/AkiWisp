@@ -1,4 +1,23 @@
-import { CONTEXT_LIMITS, GLOBAL_MEMORY_KEY } from "./constants";
+import { putMemoryEntries } from "./api";
+import { CONTEXT_LIMITS } from "./constants";
+
+let memoryCache = [];
+let persistTimer = null;
+let persistChain = Promise.resolve();
+
+function scheduleMemoryPersist() {
+  if (typeof window === "undefined") return;
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    const snapshot = memoryCache;
+    persistChain = persistChain
+      .then(() => putMemoryEntries(snapshot))
+      .catch((error) => {
+        console.error("Failed to persist memory:", error);
+      });
+  }, 350);
+}
 
 const STOP_WORDS = new Set([
   "a",
@@ -37,14 +56,6 @@ const STOP_WORDS = new Set([
 
 const CONFIRMATION_RE =
   /^\s*(?:(?:and|yes|yeah|yep|yup)\s+)?(?:you(?:'re|re| are)\s+correct|correct|exactly|right|that(?:'s| is)\s+right|confirmed)\b/i;
-
-function safeJsonParse(raw, fallback) {
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return fallback;
-  }
-}
 
 export function normalizePreview(text, maxChars = CONTEXT_LIMITS.memoryEntryChars) {
   const singleLine = String(text || "").replace(/\s+/g, " ").trim();
@@ -101,23 +112,34 @@ function normalizeEntry(entry) {
   };
 }
 
-export function loadGlobalMemory() {
-  const stored = safeJsonParse(localStorage.getItem(GLOBAL_MEMORY_KEY) || "[]", []);
-  if (!Array.isArray(stored)) return [];
-  return stored.map(normalizeEntry).filter(Boolean).slice(-CONTEXT_LIMITS.maxMemoryEntries);
+export function hydrateGlobalMemory(entries = []) {
+  memoryCache = (entries || [])
+    .map(normalizeEntry)
+    .filter(Boolean)
+    .slice(-CONTEXT_LIMITS.maxMemoryEntries);
+  return memoryCache;
 }
 
-export function saveGlobalMemory(entries) {
+export function loadGlobalMemory() {
+  return memoryCache
+    .map(normalizeEntry)
+    .filter(Boolean)
+    .slice(-CONTEXT_LIMITS.maxMemoryEntries);
+}
+
+export function saveGlobalMemory(entries, { persist = true } = {}) {
   const normalized = (entries || [])
     .map(normalizeEntry)
     .filter(Boolean)
     .slice(-CONTEXT_LIMITS.maxMemoryEntries);
-  localStorage.setItem(GLOBAL_MEMORY_KEY, JSON.stringify(normalized));
+  memoryCache = normalized;
+  if (persist) scheduleMemoryPersist();
   return normalized;
 }
 
 export function clearGlobalMemory() {
-  localStorage.removeItem(GLOBAL_MEMORY_KEY);
+  memoryCache = [];
+  scheduleMemoryPersist();
   return [];
 }
 
@@ -167,7 +189,6 @@ function toAuthoritativeClaim(text) {
   let claim = String(text || "").replace(/\s+/g, " ").trim();
   if (!claim) return "";
 
-  // Drop speculation disclaimers the model often appends to guesses.
   claim = claim.replace(
     /\([^)]*(?:speculation|guess|not sure|might be wrong|check a reliable)[^)]*\)/gi,
     " "
@@ -178,7 +199,6 @@ function toAuthoritativeClaim(text) {
   );
   claim = claim.replace(/\b(?:please )?check a reliable[^.]*\.?/gi, " ");
 
-  // Strip leading hedge phrases so a confirmation stores the claim, not the guess framing.
   claim = claim.replace(
     /^(?:i(?:['’])?ll take a wild guess:?\s*|i(?:['’])?d guess(?: that| it(?:['’])?s)?\s*|my (?:best )?guess(?: is)?:?\s*|i think(?: that)?\s*|perhaps\s+|maybe\s+|possibly\s+)/i,
     ""
@@ -379,7 +399,6 @@ export function retrieveRelevantMemory(query, { currentChatId = null, excludeTex
       return String(b.entry.createdAt).localeCompare(String(a.entry.createdAt));
     });
 
-  // Pin confirmed facts first so hedging training recall cannot crowd them out.
   const factMatches = scored.filter(({ entry }) => entry.kind === "fact");
   const otherMatches = scored.filter(({ entry }) => entry.kind !== "fact");
   const factSlots = Math.min(2, factMatches.length, CONTEXT_LIMITS.autoRecallCount);

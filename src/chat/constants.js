@@ -1,6 +1,5 @@
 export const CHAT_STORAGE_KEY = "chats";
 export const GLOBAL_MEMORY_KEY = "chatGlobalMemory";
-export const DAILY_USAGE_KEY = "groqDailyUsage";
 export const SIDEBAR_WIDTH_STORAGE_KEY = "sidebarWidth";
 
 export const MODEL = "openai/gpt-oss-20b";
@@ -17,11 +16,9 @@ export const CONTEXT_LIMITS = {
   maxEstimatedTokens: 6_000,
   summaryPreviewChars: 180,
   maxSummaryItems: 6,
-  // Internal auto-recall budget (not user-facing).
   autoRecallCount: 4,
   maxMemoryEntries: 160,
   memoryEntryChars: 220,
-  // When older, not-yet-compressed turns reach this estimate, fold them into a dense summary.
   compressionMilestoneTokens: 2_500,
 };
 

@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  fetchChats,
+  fetchMemoryEntries,
+  importLocalData,
+  putChats,
+} from "./api";
 import { getCompressionPlan } from "./compress";
 import { buildApiMessages } from "./context";
 import {
   forgetChatFromGlobalMemory,
+  hydrateGlobalMemory,
   rememberChatMessages,
+  rebuildGlobalMemoryFromChats,
   seedGlobalMemoryFromChats,
 } from "./memory";
 import {
@@ -14,10 +22,12 @@ import {
   streamChatCompletion,
 } from "./provider/groq";
 import {
+  clearLegacyLocalData,
   createChat,
   createMessage,
-  loadChats,
-  saveChats,
+  normalizeChat,
+  readLegacyLocalChats,
+  readLegacyLocalMemory,
 } from "./storage";
 
 function chatIdFromPath() {
@@ -59,13 +69,10 @@ export function useChatSession({ onUsageChange } = {}) {
     [onUsageChange]
   );
 
-  const [chats, setChats] = useState(() => loadChats());
-  const [activeChat, setActiveChat] = useState(() => {
-    const fromUrl = chatIdFromPath();
-    if (fromUrl == null) return null;
-    const saved = loadChats();
-    return saved.some((chat) => chat.id === fromUrl) ? fromUrl : null;
-  });
+  const [chats, setChats] = useState([]);
+  const [ready, setReady] = useState(false);
+  const [bootError, setBootError] = useState(null);
+  const [activeChat, setActiveChat] = useState(() => chatIdFromPath());
   const [userInput, setUserInput] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [contextMeta, setContextMeta] = useState(null);
@@ -79,12 +86,64 @@ export function useChatSession({ onUsageChange } = {}) {
   chatsRef.current = chats;
 
   useEffect(() => {
-    seedGlobalMemoryFromChats(loadChats());
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const legacyChats = readLegacyLocalChats();
+        const legacyMemory = readLegacyLocalMemory();
+        if (legacyChats.length || legacyMemory.length) {
+          await importLocalData({
+            chats: legacyChats,
+            entries: legacyMemory,
+          });
+          clearLegacyLocalData();
+        }
+
+        let nextChats = (await fetchChats()).map(normalizeChat).filter(Boolean);
+        let entries = await fetchMemoryEntries();
+
+        if (!entries.length && nextChats.length) {
+          entries = rebuildGlobalMemoryFromChats(nextChats);
+        } else {
+          hydrateGlobalMemory(entries);
+          seedGlobalMemoryFromChats(nextChats);
+        }
+
+        if (cancelled) return;
+        setChats(nextChats);
+        const fromUrl = chatIdFromPath();
+        if (fromUrl != null && nextChats.some((chat) => chat.id === fromUrl)) {
+          setActiveChat(fromUrl);
+        } else if (fromUrl != null) {
+          setActiveChat(null);
+          setChatPath(null, { replace: true });
+        }
+        setBootError(null);
+        setReady(true);
+      } catch (error) {
+        console.error("Failed to boot chat session:", error);
+        if (!cancelled) {
+          setBootError(error?.message || "Failed to load chats from API");
+          setReady(true);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
-    saveChats(chats);
-  }, [chats]);
+    if (!ready) return undefined;
+    const timer = setTimeout(() => {
+      putChats(chats).catch((error) => {
+        console.error("Failed to persist chats:", error);
+      });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [chats, ready]);
 
   useEffect(() => {
     const fromUrl = chatIdFromPath();
@@ -543,6 +602,8 @@ export function useChatSession({ onUsageChange } = {}) {
 
   return {
     chats,
+    ready,
+    bootError,
     activeChat,
     activeChatRecord,
     activeMessages,

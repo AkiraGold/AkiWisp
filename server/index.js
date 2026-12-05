@@ -1,0 +1,94 @@
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import {
+  countChats,
+  deleteChat,
+  listChatsForLocalUser,
+  listMemoryEntries,
+  replaceAllChats,
+  replaceMemoryEntries,
+} from "./chatStore.js";
+import { handleChatCompletions } from "./completions.js";
+import { getCurrentDateTime } from "./datetime.js";
+import { getUsageSnapshot } from "./usage.js";
+import { LOCAL_USER_ID } from "./user.js";
+
+const app = new Hono();
+const PORT = Number(process.env.PORT) || 8787;
+
+app.use(
+  "*",
+  cors({
+    origin: [
+      "http://localhost:5173",
+      "http://localhost:5174",
+      "http://127.0.0.1:5173",
+      "http://127.0.0.1:5174",
+    ],
+    allowHeaders: ["Content-Type"],
+    allowMethods: ["GET", "PUT", "POST", "PATCH", "DELETE", "OPTIONS"],
+  })
+);
+
+app.get("/api/health", (c) =>
+  c.json({
+    ok: true,
+    userId: LOCAL_USER_ID,
+    now: getCurrentDateTime(),
+  })
+);
+
+app.get("/api/usage", async (c) => {
+  const usage = await getUsageSnapshot();
+  return c.json({ usage });
+});
+
+app.get("/api/chats", async (c) => {
+  const chats = await listChatsForLocalUser();
+  return c.json({ chats });
+});
+
+app.put("/api/chats", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const chats = await replaceAllChats(body.chats || []);
+  return c.json({ chats });
+});
+
+app.delete("/api/chats/:id", async (c) => {
+  await deleteChat(c.req.param("id"));
+  return c.json({ ok: true });
+});
+
+app.get("/api/memory", async (c) => {
+  const entries = await listMemoryEntries();
+  return c.json({ entries });
+});
+
+app.put("/api/memory", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const entries = await replaceMemoryEntries(body.entries || []);
+  return c.json({ entries });
+});
+
+app.post("/api/import/local", async (c) => {
+  const existing = await countChats();
+  if (existing > 0) {
+    const chats = await listChatsForLocalUser();
+    const entries = await listMemoryEntries();
+    return c.json({ imported: false, reason: "db_not_empty", chats, entries });
+  }
+
+  const body = await c.req.json().catch(() => ({}));
+  const chats = await replaceAllChats(body.chats || []);
+  const entries = await replaceMemoryEntries(body.entries || []);
+  return c.json({ imported: true, chats, entries });
+});
+
+app.post("/api/chat/completions", (c) => handleChatCompletions(c));
+
+export default {
+  port: PORT,
+  fetch: app.fetch,
+};
+
+console.log(`API listening on http://localhost:${PORT}`);
