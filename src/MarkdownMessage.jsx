@@ -7,13 +7,22 @@ import rehypeHighlight from "rehype-highlight";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import "highlight.js/styles/github.css";
+import BadgesPreview from "./markdown/BadgesPreview";
+import CarouselPreview from "./markdown/CarouselPreview";
+import ChartPreview from "./markdown/ChartPreview";
+import ComparePreview from "./markdown/ComparePreview";
 import CsvTable from "./markdown/CsvTable";
+import ExpandPreview from "./markdown/ExpandPreview";
 import MapPreview from "./markdown/MapPreview";
 import MermaidView from "./markdown/MermaidView";
 import NavPreview from "./markdown/NavPreview";
 import PlacesPreview from "./markdown/PlacesPreview";
 import { PlaceSelectionProvider } from "./markdown/placeSelection";
+import StatsPreview from "./markdown/StatsPreview";
 import SvgPreview from "./markdown/SvgPreview";
+import TimelinePreview from "./markdown/TimelinePreview";
+import TreePreview from "./markdown/TreePreview";
+import UiPreview from "./markdown/UiPreview";
 
 const MATH_FENCE_LANGS = new Set(["math", "latex", "tex", "katex"]);
 const MERMAID_LANGS = new Set(["mermaid"]);
@@ -23,6 +32,16 @@ const SVG_LANGS = new Set(["svg"]);
 const MAP_LANGS = new Set(["map", "geojson"]);
 const NAV_LANGS = new Set(["nav", "navigate", "navigation"]);
 const PLACES_LANGS = new Set(["places", "place"]);
+const CHART_LANGS = new Set(["chart", "charts"]);
+const STATS_LANGS = new Set(["stats", "kpi"]);
+const PROGRESS_LANGS = new Set(["progress"]);
+const TIMELINE_LANGS = new Set(["timeline"]);
+const COMPARE_LANGS = new Set(["compare", "comparison"]);
+const BADGES_LANGS = new Set(["badges", "badge", "status"]);
+const EXPAND_LANGS = new Set(["expand", "accordion", "details"]);
+const CAROUSEL_LANGS = new Set(["carousel", "slides"]);
+const TREE_LANGS = new Set(["tree"]);
+const UI_LANGS = new Set(["ui"]);
 const MARKDOWN_FENCE_LANGS = new Set(["markdown", "md"]);
 const DEFER_WHILE_STREAMING = new Set([
   "mermaid",
@@ -34,6 +53,24 @@ const DEFER_WHILE_STREAMING = new Set([
   "navigation",
   "places",
   "place",
+  "chart",
+  "charts",
+  "stats",
+  "kpi",
+  "progress",
+  "timeline",
+  "compare",
+  "comparison",
+  "badges",
+  "badge",
+  "status",
+  "expand",
+  "accordion",
+  "details",
+  "carousel",
+  "slides",
+  "tree",
+  "ui",
 ]);
 const ONLY_MD_LINK_RE =
   /^\s*\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)\s*$/;
@@ -172,6 +209,44 @@ function CodeBlock({ className, children, deferInteractive = false, ...props }) 
     return (
       <PlacesPreview source={plainCode} language="places" defer={defer} />
     );
+  }
+  if (CHART_LANGS.has(language)) {
+    return <ChartPreview source={plainCode} language="chart" defer={defer} />;
+  }
+  if (STATS_LANGS.has(language)) {
+    return <StatsPreview source={plainCode} language="stats" defer={defer} />;
+  }
+  if (PROGRESS_LANGS.has(language)) {
+    return (
+      <StatsPreview source={plainCode} language="progress" defer={defer} />
+    );
+  }
+  if (TIMELINE_LANGS.has(language)) {
+    return (
+      <TimelinePreview source={plainCode} language="timeline" defer={defer} />
+    );
+  }
+  if (COMPARE_LANGS.has(language)) {
+    return (
+      <ComparePreview source={plainCode} language="compare" defer={defer} />
+    );
+  }
+  if (BADGES_LANGS.has(language)) {
+    return <BadgesPreview source={plainCode} language="badges" defer={defer} />;
+  }
+  if (EXPAND_LANGS.has(language)) {
+    return <ExpandPreview source={plainCode} language="expand" defer={defer} />;
+  }
+  if (CAROUSEL_LANGS.has(language)) {
+    return (
+      <CarouselPreview source={plainCode} language="carousel" defer={defer} />
+    );
+  }
+  if (TREE_LANGS.has(language)) {
+    return <TreePreview source={plainCode} language="tree" defer={defer} />;
+  }
+  if (UI_LANGS.has(language)) {
+    return <UiPreview source={plainCode} language="ui" defer={defer} />;
   }
 
   // Models often wrap nav deep links in ```markdown — render as real links.

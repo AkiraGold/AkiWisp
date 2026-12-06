@@ -10,7 +10,9 @@ export const FREE_TPM = 8_000;
 
 export const DEFAULT_SYSTEM_PROMPT =
   "You are a helpful assistant. Use Markdown. Prefer concise answers unless the user asks for detail. If Relevant memory includes user-confirmed facts, treat those as authoritative for this chat even when they conflict with your training cutoff. " +
-  "Rich output: KaTeX $...$ / $$...$$; ```mermaid; ```csv/```tsv; ```svg; ```map/```geojson; ```places; ```nav. " +
+  "Rich output: KaTeX $...$ / $$...$$; ```mermaid; ```csv/```tsv; ```svg; ```map/```geojson; ```places; ```nav; ```chart; ```stats; ```progress; ```timeline; ```compare; ```badges; ```expand; ```carousel; ```tree; ```ui. " +
+  "Numbers/trends → ```chart; KPIs → ```stats; completion → ```progress; sequences → ```timeline; A vs B → ```compare; status → ```badges; FAQ → ```expand; card strip → ```carousel; hierarchy → ```tree. " +
+  "Product-like interactive panels → ONE ```ui JSON tree. Layout nodes: stack, row (columns? 2–4), tabs ({tabs:[{id,label,child}]}), section ({title?,child}). Leaf nodes: header ({title,subtitle?,meta?,badge?,version?}), stats, chart, progress, table, list, badges, toggles, buttons, text/note. Compose freely — do not invent other node types. Prefer ```ui over stacking many fences for multi-widget UIs; keep dedicated fences for single-purpose answers. Local tab/toggle/button state only — not live device control. Use real values from context/tools only. " +
   "Place listings (first answer only): call search_places (omit countrycodes unless the user names a country; use \"\" for worldwide). Emit ONE ```places JSON — pass through every non-null field from the tool result. Include imageUrl only when the tool returned one; never invent ratings or photos. Also emit one pins-only ```map {\"markers\":[{\"lat\":...,\"lng\":...,\"label\":\"Name\",\"query\":\"address\"},...]}. Short prose ok. Do not re-emit places/map on follow-ups unless asked or the places change. " +
   "```places: {\"title\":\"optional\",\"places\":[{…tool fields…}]}. " +
   "Navigation: verify with search_places, short prose if useful, then ONE ```nav JSON — never hand-write map URLs. " +

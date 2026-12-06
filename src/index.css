@@ -587,6 +587,846 @@
   background: color-mix(in oklab, white 14%, transparent);
 }
 
+.markdown-body .rich-chart,
+.markdown-body .rich-stats,
+.markdown-body .rich-progress,
+.markdown-body .rich-timeline,
+.markdown-body .rich-compare,
+.markdown-body .rich-badges {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.markdown-body .rich-chart__title,
+.markdown-body .rich-stats__title,
+.markdown-body .rich-progress__title,
+.markdown-body .rich-timeline__title,
+.markdown-body .rich-compare__title,
+.markdown-body .rich-badges__title {
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.markdown-body .rich-chart__canvas {
+  position: relative;
+}
+
+.markdown-body .rich-chart__canvas--pie {
+  flex: 0 0 auto;
+  width: min(100%, 12rem);
+}
+
+.markdown-body .rich-chart__svg {
+  width: 100%;
+  height: auto;
+  max-height: 14rem;
+}
+
+.markdown-body .rich-chart__hit {
+  cursor: pointer;
+}
+
+.markdown-body .rich-chart__tip {
+  position: absolute;
+  z-index: 2;
+  transform: translate(-50%, -110%);
+  pointer-events: none;
+  min-width: 6rem;
+  max-width: 12rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  background: color-mix(in oklab, var(--background) 92%, transparent);
+  box-shadow: 0 4px 14px color-mix(in oklab, var(--foreground) 12%, transparent);
+  font-size: 0.72rem;
+  line-height: 1.3;
+}
+
+.markdown-body .rich-chart__tip-title {
+  font-weight: 650;
+  margin-bottom: 0.15rem;
+}
+
+.markdown-body .rich-chart__tip-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.markdown-body .rich-chart__svg--pie {
+  max-width: 12rem;
+  max-height: 12rem;
+}
+
+.markdown-body .rich-chart__grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.markdown-body .rich-chart__axis {
+  fill: var(--muted-foreground);
+  font-size: 10px;
+}
+
+.markdown-body .rich-chart__pie-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.markdown-body .rich-chart__legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.85rem;
+  font-size: 0.75rem;
+}
+
+.markdown-body .rich-chart__legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.markdown-body .rich-chart__swatch {
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 0.15rem;
+  flex: 0 0 auto;
+}
+
+.markdown-body .rich-chart__muted {
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-stats__row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 0.55rem;
+}
+
+.markdown-body .rich-stats__item {
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  padding: 0.55rem 0.65rem;
+  background: color-mix(in oklab, var(--background) 88%, transparent);
+}
+
+.markdown-body .rich-stats__label {
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-stats__value {
+  font-size: 1.15rem;
+  font-weight: 650;
+  line-height: 1.2;
+  margin-top: 0.15rem;
+}
+
+.markdown-body .rich-stats__delta {
+  margin-top: 0.2rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-stats__delta--up {
+  color: color-mix(in oklab, #1a7f37 80%, var(--foreground));
+}
+
+.markdown-body .rich-stats__delta--down {
+  color: color-mix(in oklab, #b42318 75%, var(--foreground));
+}
+
+.markdown-body .rich-progress__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.markdown-body .rich-progress__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  margin-bottom: 0.25rem;
+}
+
+.markdown-body .rich-progress__val {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.markdown-body .rich-progress__track {
+  height: 0.45rem;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--muted) 85%, transparent);
+  overflow: hidden;
+}
+
+.markdown-body .rich-progress__fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+}
+
+.markdown-body .rich-timeline__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.markdown-body .rich-timeline__event {
+  display: grid;
+  grid-template-columns: 0.85rem minmax(0, 1fr);
+  gap: 0.65rem;
+  position: relative;
+  padding-bottom: 0.85rem;
+}
+
+.markdown-body .rich-timeline__event:last-child {
+  padding-bottom: 0;
+}
+
+.markdown-body .rich-timeline__event:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 0.32rem;
+  top: 0.85rem;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+}
+
+.markdown-body .rich-timeline__marker {
+  width: 0.65rem;
+  height: 0.65rem;
+  margin-top: 0.2rem;
+  border-radius: 999px;
+  background: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 18%, transparent);
+}
+
+.markdown-body .rich-timeline__time {
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-timeline__event-title {
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+
+.markdown-body .rich-timeline__detail {
+  margin-top: 0.15rem;
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-compare__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.55rem;
+}
+
+.markdown-body .rich-compare__card {
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  padding: 0.7rem 0.75rem;
+  background: color-mix(in oklab, var(--background) 88%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.markdown-body .rich-compare__name {
+  font-weight: 650;
+  font-size: 0.9rem;
+}
+
+.markdown-body .rich-compare__price {
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+.markdown-body .rich-compare__meta {
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-compare__list {
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  font-size: 0.78rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.markdown-body .rich-compare__list li {
+  display: grid;
+  grid-template-columns: 0.85rem minmax(0, 1fr);
+  gap: 0.35rem;
+  align-items: start;
+}
+
+.markdown-body .rich-compare__mark {
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.markdown-body .rich-compare__list--pros {
+  color: color-mix(in oklab, #1a7f37 70%, var(--foreground));
+}
+
+.markdown-body .rich-compare__list--cons {
+  color: color-mix(in oklab, #b42318 65%, var(--foreground));
+}
+
+.markdown-body .rich-badges__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.markdown-body .rich-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 0.4rem;
+  padding: 0.18rem 0.5rem;
+  font-size: 0.72rem;
+  font-weight: 650;
+  border: 1px solid var(--border);
+}
+
+.markdown-body .rich-badge--ok {
+  color: #1a7f37;
+  background: color-mix(in oklab, #1a7f37 12%, transparent);
+  border-color: color-mix(in oklab, #1a7f37 28%, var(--border));
+}
+
+.markdown-body .rich-badge--warn {
+  color: #9a6700;
+  background: color-mix(in oklab, #e9c46a 22%, transparent);
+  border-color: color-mix(in oklab, #e9c46a 40%, var(--border));
+}
+
+.markdown-body .rich-badge--danger {
+  color: #b42318;
+  background: color-mix(in oklab, #b42318 12%, transparent);
+  border-color: color-mix(in oklab, #b42318 28%, var(--border));
+}
+
+.markdown-body .rich-badge--info {
+  color: color-mix(in oklab, var(--primary) 85%, var(--foreground));
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+  border-color: color-mix(in oklab, var(--primary) 28%, var(--border));
+}
+
+.markdown-body .rich-badge--muted {
+  color: var(--muted-foreground);
+  background: color-mix(in oklab, var(--muted) 70%, transparent);
+}
+
+.markdown-body .rich-expand,
+.markdown-body .rich-carousel,
+.markdown-body .rich-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.markdown-body .rich-expand__title,
+.markdown-body .rich-carousel__title,
+.markdown-body .rich-tree__title {
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.markdown-body .rich-expand__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.markdown-body .rich-expand__item {
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--background) 88%, transparent);
+}
+
+.markdown-body .rich-expand__trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+  font-weight: 600;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.markdown-body .rich-expand__trigger:hover {
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+
+.markdown-body .rich-expand__chevron {
+  width: 0.85rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-expand__body {
+  padding: 0 0.7rem 0.65rem 1.95rem;
+  font-size: 0.82rem;
+  color: var(--muted-foreground);
+  white-space: pre-wrap;
+}
+
+.markdown-body .rich-carousel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.markdown-body .rich-carousel__controls {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.markdown-body .rich-carousel__btn {
+  width: 1.7rem;
+  height: 1.7rem;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  background: color-mix(in oklab, var(--background) 85%, transparent);
+  color: inherit;
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.markdown-body .rich-carousel__btn:hover {
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+
+.markdown-body .rich-carousel__track {
+  display: flex;
+  gap: 0.55rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding-bottom: 0.15rem;
+  -webkit-overflow-scrolling: touch;
+}
+
+.markdown-body .rich-carousel__card {
+  flex: 0 0 min(15rem, 78%);
+  scroll-snap-align: start;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--background) 88%, transparent);
+  color: inherit;
+  text-decoration: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.markdown-body .rich-carousel__media {
+  aspect-ratio: 16 / 10;
+  background: color-mix(in oklab, var(--muted) 80%, transparent);
+}
+
+.markdown-body .rich-carousel__media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.markdown-body .rich-carousel__body {
+  padding: 0.6rem 0.7rem 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.markdown-body .rich-carousel__name {
+  font-weight: 650;
+  font-size: 0.88rem;
+}
+
+.markdown-body .rich-carousel__sub,
+.markdown-body .rich-carousel__text {
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-tree__roots,
+.markdown-body .rich-tree__children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.markdown-body .rich-tree__row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  min-height: 1.55rem;
+  font-size: 0.84rem;
+}
+
+.markdown-body .rich-tree__toggle,
+.markdown-body .rich-tree__leaf {
+  width: 1rem;
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  padding: 0;
+  font: inherit;
+  line-height: 1;
+}
+
+.markdown-body .rich-tree__toggle {
+  cursor: pointer;
+}
+
+.markdown-body .rich-tree__label {
+  font-weight: 550;
+}
+
+.markdown-body .rich-tree__meta {
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-ui {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 0.85rem;
+  padding: 0.85rem 0.9rem 0.7rem;
+  background: color-mix(in oklab, var(--background) 94%, transparent);
+}
+
+.markdown-body .rich-ui__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.markdown-body .rich-ui__row {
+  display: grid;
+  gap: 0.65rem;
+}
+
+@media (max-width: 640px) {
+  .markdown-body .rich-ui__row {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+.markdown-body .rich-ui__section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.markdown-body .rich-ui__header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.markdown-body .rich-ui__header-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.markdown-body .rich-ui__title {
+  font-weight: 700;
+  font-size: 1rem;
+}
+
+.markdown-body .rich-ui__subtitle {
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-ui__meta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.74rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-ui__tabs-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.markdown-body .rich-ui__tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  padding: 0.18rem;
+  border-radius: 0.65rem;
+  background: color-mix(in oklab, var(--muted) 75%, transparent);
+}
+
+.markdown-body .rich-ui__tab {
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.35rem 0.7rem;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+.markdown-body .rich-ui__tab--active {
+  background: var(--foreground);
+  color: var(--background);
+}
+
+.markdown-body .rich-ui__tab-panel {
+  min-width: 0;
+}
+
+.markdown-body .rich-ui__leaf-title {
+  font-weight: 650;
+  font-size: 0.88rem;
+  margin-bottom: 0.45rem;
+}
+
+.markdown-body .rich-ui__stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 0.5rem;
+}
+
+.markdown-body .rich-ui__stat {
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  padding: 0.6rem 0.7rem;
+  background: color-mix(in oklab, var(--background) 88%, transparent);
+}
+
+.markdown-body .rich-ui__stat-label {
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-ui__stat-value {
+  margin-top: 0.2rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.markdown-body .rich-ui__stat-unit {
+  margin-left: 0.25rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-ui__stat-hint {
+  margin-top: 0.25rem;
+  font-size: 0.7rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-ui__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.markdown-body .rich-ui__list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  padding: 0.55rem 0.7rem;
+}
+
+.markdown-body .rich-ui__list-name {
+  font-weight: 650;
+  font-size: 0.86rem;
+}
+
+.markdown-body .rich-ui__list-meta {
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-ui__table-wrap {
+  overflow-x: auto;
+}
+
+.markdown-body .rich-ui__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.markdown-body .rich-ui__table th,
+.markdown-body .rich-ui__table td {
+  text-align: left;
+  padding: 0.45rem 0.35rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.markdown-body .rich-ui__table th {
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+  font-weight: 600;
+}
+
+.markdown-body .rich-ui__toggles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.markdown-body .rich-ui__toggles li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  padding: 0.55rem 0.7rem;
+}
+
+.markdown-body .rich-ui__toggle-label {
+  font-weight: 600;
+  font-size: 0.84rem;
+}
+
+.markdown-body .rich-ui__switch {
+  width: 2.4rem;
+  height: 1.35rem;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--muted) 90%, transparent);
+  padding: 0.15rem;
+  cursor: pointer;
+  position: relative;
+}
+
+.markdown-body .rich-ui__switch--on {
+  background: color-mix(in oklab, #1a7f37 75%, var(--primary));
+}
+
+.markdown-body .rich-ui__switch-knob {
+  display: block;
+  width: 1.05rem;
+  height: 1.05rem;
+  border-radius: 999px;
+  background: white;
+  transition: transform 0.15s ease;
+}
+
+.markdown-body .rich-ui__switch--on .rich-ui__switch-knob {
+  transform: translateX(1.05rem);
+}
+
+.markdown-body .rich-ui__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.markdown-body .rich-ui__btn {
+  border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--background) 90%, transparent);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.4rem 0.75rem;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.markdown-body .rich-ui__btn--primary {
+  background: var(--foreground);
+  color: var(--background);
+  border-color: transparent;
+}
+
+.markdown-body .rich-ui__btn--danger {
+  background: color-mix(in oklab, #c62828 18%, transparent);
+  border-color: color-mix(in oklab, #c62828 35%, var(--border));
+  color: #c62828;
+}
+
+.markdown-body .rich-ui__btn--ghost {
+  background: transparent;
+}
+
+.markdown-body .rich-ui__btn--pressed {
+  transform: scale(0.96);
+}
+
+.markdown-body .rich-ui__text,
+.markdown-body .rich-ui__footnote,
+.markdown-body .rich-ui__unsupported {
+  font-size: 0.74rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-ui__footnote {
+  margin-top: 0.4rem;
+  font-style: italic;
+}
+
+.markdown-body .rich-ui__footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
+
 .typing-dots span {
   animation: typing-bounce 1.2s infinite;
   opacity: 0.25;
