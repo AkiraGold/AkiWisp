@@ -8,12 +8,14 @@ import {
   replaceAllChats,
   replaceMemoryEntries,
 } from "./chatStore.js";
+import { bridgeToken } from "./bridge/discover.js";
 import { handleChatCompletions } from "./completions.js";
 import { listEnabledModels } from "./credentials.js";
 import { getCurrentDateTime } from "./datetime.js";
 import { geocodePlace } from "./geocode.js";
 import { getDefaultGroqModelId } from "./models/groqCatalog.js";
 import { assertLocalApiRequest } from "./requestGuard.js";
+import { executeToolCall } from "./tools/index.js";
 import { getUsageSnapshot } from "./usage.js";
 import { LOCAL_USER_ID } from "./user.js";
 
@@ -114,6 +116,82 @@ app.post("/api/import/local", async (c) => {
   const chats = await replaceAllChats(body.chats || []);
   const entries = await replaceMemoryEntries(body.entries || []);
   return c.json({ imported: true, chats, entries });
+});
+
+function compactBridgeToolResult(name, result) {
+  if (!result || typeof result !== "object") return result;
+  // search_places returns `results`; normalize to `places` for the model/UI skill.
+  const placeList = Array.isArray(result.places)
+    ? result.places
+    : Array.isArray(result.results)
+      ? result.results
+      : null;
+  if (name === "search_places" && placeList) {
+    return {
+      ok: result.ok,
+      query: result.query,
+      count: placeList.length,
+      places: placeList.slice(0, 10).map((place) => {
+        const next = {};
+        for (const key of [
+          "name",
+          "address",
+          "lat",
+          "lng",
+          "phone",
+          "website",
+          "openingHours",
+          "category",
+          "cuisine",
+          "imageUrl",
+        ]) {
+          if (place?.[key] != null && place[key] !== "") next[key] = place[key];
+        }
+        return next;
+      }),
+    };
+  }
+  if (name === "web_search" && Array.isArray(result.results)) {
+    return {
+      ...result,
+      results: result.results.slice(0, 5).map((item) => ({
+        title: item?.title,
+        url: item?.url,
+        snippet: String(item?.snippet || "").slice(0, 180),
+      })),
+    };
+  }
+  if (typeof result.text === "string" && result.text.length > 2_000) {
+    return { ...result, text: `${result.text.slice(0, 2_000)}…` };
+  }
+  return result;
+}
+
+app.post("/api/bridge/tools", async (c) => {
+  const expected = bridgeToken();
+  const provided =
+    c.req.header("x-akiwisp-bridge-token") ||
+    String(c.req.header("authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!expected || provided !== expected) {
+    return c.json({ error: { message: "Unauthorized" } }, 401);
+  }
+
+  const body = await c.req.json().catch(() => ({}));
+  const name = String(body.name || "").trim();
+  if (!name) {
+    return c.json({ error: { message: "name required" } }, 400);
+  }
+  const args =
+    body.arguments && typeof body.arguments === "object" ? body.arguments : {};
+  const result = await executeToolCall({
+    id: "bridge",
+    type: "function",
+    function: {
+      name,
+      arguments: JSON.stringify(args),
+    },
+  });
+  return c.json(compactBridgeToolResult(name, result));
 });
 
 app.post("/api/chat/completions", (c) => handleChatCompletions(c));

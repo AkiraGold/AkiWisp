@@ -1,3 +1,4 @@
+// shortcut: loopback + Origin/JSON only; no daily spend cap yet.
 const ALLOWED_ORIGINS = new Set([
   "http://localhost:5173",
   "http://localhost:5174",

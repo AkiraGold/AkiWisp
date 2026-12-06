@@ -260,3 +260,23 @@ export async function recordFromAnthropicUsage(
     headers,
   });
 }
+
+export async function recordFromBridgeUsage(
+  usage = {},
+  headers = null,
+  modelId = null
+) {
+  const promptTokens = Number(usage.prompt_tokens) || 0;
+  const completionTokens = Number(usage.completion_tokens) || 0;
+  const totalTokens =
+    Number(usage.total_tokens) || promptTokens + completionTokens;
+  return recordApiUsage({
+    modelId,
+    tokens: totalTokens,
+    promptTokens,
+    completionTokens,
+    costUsd: 0,
+    requests: 1,
+    headers,
+  });
+}

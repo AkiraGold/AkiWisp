@@ -93,6 +93,8 @@ export function useChatSession({ onUsageChange } = {}) {
   chatsRef.current = chats;
   const defaultModelIdRef = useRef(defaultModelId);
   defaultModelIdRef.current = defaultModelId;
+  // Only persist after a successful hydrate — empty boot must never wipe Postgres.
+  const canPersistRef = useRef(false);
 
   const resolveModelId = useCallback(
     (chat) => chat?.modelId || defaultModelIdRef.current || MODEL,
@@ -149,10 +151,12 @@ export function useChatSession({ onUsageChange } = {}) {
           setChatPath(null, { replace: true });
         }
         setBootError(null);
+        canPersistRef.current = true;
         setReady(true);
       } catch (error) {
         console.error("Failed to boot chat session:", error);
         if (!cancelled) {
+          canPersistRef.current = false;
           setBootError(error?.message || "Failed to load chats from API");
           setReady(true);
         }
@@ -165,8 +169,9 @@ export function useChatSession({ onUsageChange } = {}) {
   }, []);
 
   useEffect(() => {
-    if (!ready) return undefined;
+    if (!ready || !canPersistRef.current) return undefined;
     const timer = setTimeout(() => {
+      if (!canPersistRef.current) return;
       putChats(chats).catch((error) => {
         console.error("Failed to persist chats:", error);
       });

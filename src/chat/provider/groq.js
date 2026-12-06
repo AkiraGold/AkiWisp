@@ -53,6 +53,9 @@ export function getErrorMessage(error) {
   if (/input tokens per minute|request too large for model/i.test(message)) {
     return "This prompt needs more input tokens than the free-tier ITPM cap allows. For rich ```ui threads, upgrade Groq to Developer (~250k TPM) — truncating history isn't worth it.";
   }
+  if (/siri bridge offline|bridge_offline/i.test(message)) {
+    return "Apple on-device bridge is offline. Run `bun run bridge` and set AKI_WISP_BRIDGE_TOKEN.";
+  }
   if (/rate limit reached/i.test(message)) {
     return "Groq rate limit hit. Wait a few seconds and retry, or switch models.";
   }
@@ -234,6 +237,10 @@ function fallbackTitle(firstMessage) {
 }
 
 export async function generateChatTitle(firstMessage, { model } = {}) {
+  // Apple on-device can't share the bridge with the main reply (first-message race).
+  if (String(model || "") === "local_siri") {
+    return { title: fallbackTitle(firstMessage), usage: null };
+  }
   try {
     const { content, usage } = await postChat(
       [

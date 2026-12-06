@@ -168,8 +168,17 @@ export function upsertMemoryEntries(existingEntries = [], nextEntries = []) {
   return entries.slice(-CONTEXT_LIMITS.maxMemoryEntries);
 }
 
+const EMPTY_LOOKUP_RE =
+  /\b(no .+ (were |was )?(found|listed)|couldn'?t (locate|find)|none (found|listed))\b/i;
+
+function isEmptyLookupText(text) {
+  return EMPTY_LOOKUP_RE.test(String(text || ""));
+}
+
 function buildExchangeEntry(chat, userMessage, assistantMessage) {
   if (!userMessage || !assistantMessage) return null;
+  // Empty lookup replies poison later place/tool turns — skip the exchange too.
+  if (isEmptyLookupText(assistantMessage.content)) return null;
   const userText = normalizePreview(userMessage.content, 120);
   const assistantText = normalizePreview(assistantMessage.content, 140);
   const text = `Exchange — user: ${userText} | assistant: ${assistantText}`;
@@ -294,6 +303,11 @@ export function rememberChatMessages(chat, messages = [], { priorMessages = [] }
 
   const turnEntries = (messages || [])
     .filter(isConversationMessage)
+    // Don't memorize empty lookup failures — they poison later tool use.
+    .filter(
+      (message) =>
+        !(message.role === "assistant" && isEmptyLookupText(message.content))
+    )
     .map((message) => ({
       id: message.id,
       chatId: chat.id,
@@ -392,6 +406,8 @@ export function retrieveRelevantMemory(
 
   const scored = loadGlobalMemory()
     .filter((entry) => !exclude.has(entry.text))
+    // Never recall empty lookup failures — small models treat them as facts.
+    .filter((entry) => !isEmptyLookupText(entry.text))
     .filter((entry) => {
       if (!currentChatOnly) return true;
       return entry.chatId == null || entry.chatId === currentChatId;

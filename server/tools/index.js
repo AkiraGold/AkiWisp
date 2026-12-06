@@ -133,10 +133,7 @@ function parseArgs(raw) {
   }
 }
 
-export async function executeToolCall(
-  toolCall,
-  { defaultCountrycodes = null } = {}
-) {
+export async function executeToolCall(toolCall) {
   const name = toolCall?.function?.name;
   const args = parseArgs(toolCall?.function?.arguments);
 
@@ -148,13 +145,12 @@ export async function executeToolCall(
         limit: Math.min(10, Math.max(1, Number(args.limit) || 5)),
       });
     case "search_places": {
-      // Omitted → locale bias; "" → worldwide; otherwise use the arg.
       const countrycodes = Object.prototype.hasOwnProperty.call(
         args,
         "countrycodes"
       )
         ? String(args.countrycodes ?? "").trim() || null
-        : defaultCountrycodes;
+        : null;
       return searchPlaces(args.query, {
         limit: Math.min(10, Math.max(1, Number(args.limit) || 10)),
         countrycodes,

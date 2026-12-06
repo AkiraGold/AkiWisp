@@ -1,13 +1,22 @@
-import { CONTEXT_LIMITS, DEFAULT_SYSTEM_PROMPT } from "./constants";
+import {
+  CONTEXT_LIMITS,
+  LOCAL_SIRI_MODEL_ID,
+  SIRI_CONTEXT_LIMITS,
+} from "./constants";
 import { estimateTokens, formatCompressedSummary } from "./compress";
 import { normalizePreview, retrieveRelevantMemory } from "./memory";
+import { composeSystemPrompt } from "./skills/index";
+import { selectSkills } from "./skills/select";
 
 function isConversationMessage(message) {
   return message?.role === "user" || message?.role === "assistant";
 }
 
 const FRESH_LOOKUP_RE =
-  /\b(show me|find|search|look up|locations? of|nearest|nearby|directions?|navigate|latest|current|weather|news)\b/i;
+  /\b(show me|find|search|look up|locations?|nearest|nearby|directions?|navigate|latest|current|weather|news|which .+ (in|near)|where (?:is|are)|restaurants?|shops?|subways?|places?)\b/i;
+
+const STALE_EMPTY_RESULT_RE =
+  /\b(no .+ (were |was )?(found|listed)|couldn'?t (locate|find)|none (found|listed))\b/i;
 
 function shouldPreferFreshLookup(text) {
   return FRESH_LOOKUP_RE.test(String(text || ""));
@@ -31,6 +40,17 @@ function fitSelected(selected, overheadTokens, budget) {
   return next;
 }
 
+/** Clip fat JSON fences in history so Apple follow-ups stay under 8k. */
+function clipAssistantFences(content, maxFenceChars) {
+  const raw = String(content || "");
+  if (!maxFenceChars || raw.length <= maxFenceChars) return raw;
+  return raw.replace(/```[\w-]*\n?([\s\S]*?)```/g, (block, body) => {
+    if (body.length <= maxFenceChars) return block;
+    const lang = block.match(/^```([\w-]*)/)?.[1] || "";
+    return `\`\`\`${lang}\n${body.slice(0, maxFenceChars)}…\n\`\`\``;
+  });
+}
+
 export function buildHistorySummary(messages) {
   const summaryLines = messages
     .filter(isConversationMessage)
@@ -48,15 +68,27 @@ export function buildHistorySummary(messages) {
 }
 
 export function buildApiMessages(chat, nextUserMessage) {
-  const budget = CONTEXT_LIMITS.maxEstimatedTokens;
-  const systemMessage =
-    chat.messages.find((message) => message.role === "system")?.content ||
-    DEFAULT_SYSTEM_PROMPT;
+  const modelId = chat?.modelId || null;
+  const isSiri = modelId === LOCAL_SIRI_MODEL_ID;
+  const maxMessages = isSiri
+    ? SIRI_CONTEXT_LIMITS.maxMessages
+    : CONTEXT_LIMITS.maxMessages;
+  const budget = isSiri
+    ? SIRI_CONTEXT_LIMITS.maxEstimatedTokens
+    : CONTEXT_LIMITS.maxEstimatedTokens;
+  const maxFenceChars = isSiri ? SIRI_CONTEXT_LIMITS.maxFenceChars : null;
+
+  const skillIds = selectSkills(nextUserMessage.content, {
+    modelId,
+    messages: chat.messages,
+  });
+  const systemMessage = composeSystemPrompt(skillIds);
+
   const conversation = [
     ...chat.messages.filter(isConversationMessage),
     nextUserMessage,
   ];
-  const recent = conversation.slice(-CONTEXT_LIMITS.maxMessages);
+  const recent = conversation.slice(-maxMessages);
   let selected = [...recent];
   let omitted = conversation.slice(
     0,
@@ -79,12 +111,18 @@ export function buildApiMessages(chat, nextUserMessage) {
   const fallbackSummary = buildHistorySummary(omitted) || chat.memory?.summary || "";
   let summary = compressed || fallbackSummary;
   let usedCompressedSummary = Boolean(compressed);
-  const currentChatOnly = shouldPreferFreshLookup(nextUserMessage.content);
+  const freshLookup = shouldPreferFreshLookup(nextUserMessage.content);
+  const placesSkill = skillIds.includes("places") || skillIds.includes("nav");
+  // Place/nav lookups must not reuse prior "not found" memory — it blocks tools on small models.
+  const currentChatOnly = freshLookup || placesSkill;
   let recall = retrieveRelevantMemory(nextUserMessage.content, {
     currentChatId: chat.id,
     excludeTexts: selected.map((message) => message.content),
     currentChatOnly,
   });
+  if (placesSkill && recall.block && STALE_EMPTY_RESULT_RE.test(recall.block)) {
+    recall = { block: "", count: 0, fromOtherChats: 0, hasFacts: false };
+  }
   let memoryMessages = [recall.block, summary].filter(Boolean);
 
   if (memoryMessages.length) {
@@ -103,6 +141,9 @@ export function buildApiMessages(chat, nextUserMessage) {
       excludeTexts: selected.map((message) => message.content),
       currentChatOnly,
     });
+    if (placesSkill && recall.block && STALE_EMPTY_RESULT_RE.test(recall.block)) {
+      recall = { block: "", count: 0, fromOtherChats: 0, hasFacts: false };
+    }
     memoryMessages = [recall.block, summary].filter(Boolean);
   }
 
@@ -124,7 +165,15 @@ export function buildApiMessages(chat, nextUserMessage) {
   for (const block of memoryMessages) {
     messages.push({ role: "assistant", content: block });
   }
-  messages.push(...selected.map(({ role, content }) => ({ role, content })));
+  messages.push(
+    ...selected.map(({ role, content }) => ({
+      role,
+      content:
+        role === "assistant" && maxFenceChars
+          ? clipAssistantFences(content, maxFenceChars)
+          : content,
+    }))
+  );
 
   const estimatedPromptTokens = messages.reduce(
     (sum, message) => sum + estimateTokens(message.content),
@@ -146,6 +195,7 @@ export function buildApiMessages(chat, nextUserMessage) {
       messageCount: messages.length,
       estimatedPromptTokens,
       omittedCount: omitted.length,
+      skillIds,
     },
   };
 }

@@ -47,6 +47,8 @@
     "dev": "bun run --elide-lines=0 --parallel dev:server dev:web",
     "dev:web": "bunx --bun vite",
     "dev:server": "bun --watch server/index.js",
+    "bridge": "cd bridge && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift run -c release akiwisp-bridge",
+    "bridge:build": "cd bridge && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release",
     "build": "bunx --bun vite build",
     "preview": "bunx --bun vite preview",
     "db:generate": "bunx drizzle-kit generate",

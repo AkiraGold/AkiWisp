@@ -1,10 +1,13 @@
 import { getAnthropicModel } from "./models/anthropicCatalog.js";
 import { getGroqModel } from "./models/groqCatalog.js";
+import { getSiriModel } from "./models/siriCatalog.js";
 
 export const USD_TO_CZK = 23;
 
 function catalogModel(modelId) {
-  return getAnthropicModel(modelId) || getGroqModel(modelId);
+  return (
+    getAnthropicModel(modelId) || getGroqModel(modelId) || getSiriModel(modelId)
+  );
 }
 
 export function getModelPricing(modelId, promptTokens = 0) {

@@ -118,15 +118,42 @@ function mapPlace(row, query) {
 }
 
 function matchesBrand(place, query) {
-  const first = String(query || "")
+  let first = String(query || "")
     .trim()
     .split(/\s+/)[0]
     ?.toLowerCase()
     .replace(/[^a-z0-9áéíóúýčďěňřšťžüöä]/gi, "");
   if (!first || first.length < 3) return true;
-  return String(place.name || "")
-    .toLowerCase()
-    .includes(first);
+  // "subways" vs name "Subway"
+  if (first.length > 4 && first.endsWith("s")) first = first.slice(0, -1);
+  const name = String(place.name || "").toLowerCase();
+  return name.includes(first) || first.includes(name.replace(/[^a-z0-9]/gi, ""));
+}
+
+function stripPlaceStopWords(query) {
+  return String(query || "")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[?？]+/g, " ")
+    .replace(
+      /\b(which|what|where|show|find|list|me|please|are|is|there|the|a|an|in|of|for|near|around|locations?|places?|restaurants?|shops?|stores?|cafes?)\b/gi,
+      " "
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Soft query variants so chatty tool args still hit Nominatim. */
+function placeQueryVariants(query) {
+  const q = String(query || "").trim();
+  if (!q) return [];
+  const variants = [q];
+  const cleaned = stripPlaceStopWords(q);
+  if (cleaned && cleaned !== q) variants.push(cleaned);
+  const parts = (cleaned || q).split(/\s+/).filter(Boolean);
+  if (parts[0] && parts[0].length > 4 && /s$/i.test(parts[0])) {
+    variants.push([parts[0].slice(0, -1), ...parts.slice(1)].join(" "));
+  }
+  return [...new Set(variants.filter(Boolean))];
 }
 
 async function nominatimSearch(params, signal) {
@@ -243,19 +270,11 @@ export async function geocodePlace(query, { signal, limit = 1 } = {}) {
   }
 }
 
-export async function searchPlaces(
-  query,
-  { signal, limit = 10, countrycodes = null } = {}
-) {
-  const q = String(query || "").trim();
-  if (!q) return { ok: false, error: "Missing query" };
+async function searchPlacesOnce(q0, { signal, limit, countries }) {
+  let results = [];
+  let usedQuery = q0;
 
-  const countries =
-    countrycodes == null || countrycodes === ""
-      ? undefined
-      : String(countrycodes).trim().toLowerCase() || undefined;
-
-  try {
+  for (const q of placeQueryVariants(q0)) {
     const rows = await nominatimSearch(
       {
         q,
@@ -274,20 +293,60 @@ export async function searchPlaces(
       .filter((row) => Number.isFinite(row.lat) && Number.isFinite(row.lng));
 
     const branded = mapped.filter((place) => matchesBrand(place, q));
-    const results = (branded.length ? branded : mapped).slice(
+    const next = (branded.length ? branded : mapped).slice(
       0,
       Math.min(10, Math.max(1, Number(limit) || 10))
     );
+    if (next.length) {
+      results = next;
+      usedQuery = q;
+      break;
+    }
+  }
 
-    if (!results.length) {
-      return { ok: false, query: q, error: "No places found", results: [] };
+  return { results, usedQuery };
+}
+
+export async function searchPlaces(
+  query,
+  { signal, limit = 10, countrycodes = null } = {}
+) {
+  const q0 = String(query || "").trim();
+  if (!q0) return { ok: false, error: "Missing query" };
+
+  const countries =
+    countrycodes == null || countrycodes === ""
+      ? undefined
+      : String(countrycodes).trim().toLowerCase() || undefined;
+
+  try {
+    let { results, usedQuery } = await searchPlacesOnce(q0, {
+      signal,
+      limit,
+      countries,
+    });
+
+    if (!results.length && countries) {
+      ({ results, usedQuery } = await searchPlacesOnce(q0, {
+        signal,
+        limit,
+        countries: undefined,
+      }));
     }
 
-    await attachTaggedImages(results, signal);
+    if (!results.length) {
+      return { ok: false, query: q0, error: "No places found", results: [] };
+    }
+
+    // shortcut: image attach can hang on slow commons; cap wait
+    await Promise.race([
+      attachTaggedImages(results, signal),
+      new Promise((resolve) => setTimeout(resolve, 2_500)),
+    ]);
 
     return {
       ok: true,
-      query: q,
+      query: usedQuery,
       count: results.length,
       results,
       maps_hint: {
@@ -306,7 +365,7 @@ export async function searchPlaces(
   } catch (error) {
     return {
       ok: false,
-      query: q,
+      query: q0,
       error: error?.message || "Place search failed",
       results: [],
     };

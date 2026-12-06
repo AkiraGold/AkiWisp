@@ -6,12 +6,19 @@ import {
   ANTHROPIC_PROVIDER,
   getAnthropicModel,
 } from "./models/anthropicCatalog.js";
+import { getBridgeEndpoint } from "./bridge/discover.js";
 import {
   GROQ_MODELS,
   GROQ_PROVIDER,
   getDefaultGroqModelId,
   getGroqModel,
 } from "./models/groqCatalog.js";
+import {
+  LOCAL_SIRI_MODEL_ID,
+  LOCAL_SIRI_PROVIDER,
+  SIRI_MODELS,
+  getSiriModel,
+} from "./models/siriCatalog.js";
 import {
   credentials,
   modelGrants,
@@ -185,19 +192,35 @@ export async function ensureAnthropicCredentialAndGrants() {
   });
 }
 
+export async function ensureSiriCredentialAndGrants() {
+  return ensureProviderCredentialAndGrants({
+    provider: LOCAL_SIRI_PROVIDER,
+    label: "Apple on-device (bridge)",
+    rawKey: "local-siri-bridge",
+    models: SIRI_MODELS,
+  });
+}
+
 async function ensureAllProviderGrants() {
   await ensureGroqCredentialAndGrants();
   if (hasAnthropicKey()) {
     await ensureAnthropicCredentialAndGrants();
   }
+  await ensureSiriCredentialAndGrants();
 }
 
 function catalogMeta(modelId) {
-  return getGroqModel(modelId) || getAnthropicModel(modelId) || null;
+  return (
+    getGroqModel(modelId) ||
+    getAnthropicModel(modelId) ||
+    getSiriModel(modelId) ||
+    null
+  );
 }
 
 export async function listEnabledModels() {
   await ensureAllProviderGrants();
+  const bridge = await getBridgeEndpoint();
 
   const rows = await db
     .select({
@@ -222,6 +245,9 @@ export async function listEnabledModels() {
 
   const defaultId = getDefaultGroqModelId();
   return rows
+    .filter(
+      (row) => row.modelId !== LOCAL_SIRI_MODEL_ID || Boolean(bridge)
+    )
     .map((row) => {
       const meta = catalogMeta(row.modelId);
       return {
@@ -236,6 +262,14 @@ export async function listEnabledModels() {
           tpd: row.tpd,
           tpm: row.tpm,
         },
+        ...(row.modelId === LOCAL_SIRI_MODEL_ID
+          ? {
+              bridge: {
+                source: bridge?.source || null,
+                modelAvailable: bridge?.modelAvailable !== false,
+              },
+            }
+          : {}),
       };
     })
     .sort(

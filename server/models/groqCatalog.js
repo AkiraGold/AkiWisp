@@ -1,7 +1,12 @@
 import { getAnthropicModel } from "./anthropicCatalog.js";
+import {
+  LOCAL_SIRI_PROVIDER,
+  getSiriModel,
+} from "./siriCatalog.js";
+
+export { LOCAL_SIRI_PROVIDER } from "./siriCatalog.js";
 
 export const GROQ_PROVIDER = "groq";
-export const LOCAL_SIRI_PROVIDER = "local_siri";
 
 export const GROQ_DEFAULT_MODEL_ID = "openai/gpt-oss-20b";
 
@@ -57,6 +62,8 @@ export function modelSupportsTools(modelId) {
   if (groq) return groq.tools !== false;
   const anthropic = getAnthropicModel(modelId);
   if (anthropic) return anthropic.tools !== false;
+  const siri = getSiriModel(modelId);
+  if (siri) return siri.tools !== false;
   return false;
 }
 

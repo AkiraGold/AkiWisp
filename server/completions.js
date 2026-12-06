@@ -6,6 +6,11 @@ import {
   consumeAnthropicSseAsOpenAi,
   toAnthropicTools,
 } from "./anthropic.js";
+import {
+  bridgeChatCompletion,
+  bridgeChatCompletionStream,
+} from "./bridge/client.js";
+import { toBridgeMessages } from "./bridge/siriTools.js";
 import { resolveModelGrant } from "./credentials.js";
 import { injectDateTimeIntoMessages } from "./datetime.js";
 import {
@@ -14,15 +19,16 @@ import {
   groqChatCompletionStream,
   headerMap,
 } from "./groq.js";
-import { countrycodesFromAcceptLanguage } from "./locale.js";
 import { ANTHROPIC_PROVIDER } from "./models/anthropicCatalog.js";
 import { GROQ_PROVIDER, modelSupportsTools } from "./models/groqCatalog.js";
+import { LOCAL_SIRI_PROVIDER } from "./models/siriCatalog.js";
 import { TOOL_DEFINITIONS, executeToolCall } from "./tools/index.js";
 import { formatCzk, formatUsd } from "./pricing.js";
 import { clampMaxTokens } from "./requestGuard.js";
 import {
   getUsageSnapshot,
   recordFromAnthropicUsage,
+  recordFromBridgeUsage,
   recordFromGroqUsage,
 } from "./usage.js";
 
@@ -113,7 +119,7 @@ function withTurnCost(appUsage, turnCostUsd) {
 
 async function runGroqToolRounds(
   messages,
-  { signal, enableTools, modelId, onProgress, defaultCountrycodes = null }
+  { signal, enableTools, modelId, onProgress }
 ) {
   let working = [...messages];
   let lastUsage = null;
@@ -175,7 +181,7 @@ async function runGroqToolRounds(
     });
 
     for (const call of toolCalls) {
-      const result = await executeToolCall(call, { defaultCountrycodes });
+      const result = await executeToolCall(call);
       const content = compactToolResult(result);
       trace.push({
         name: call.function?.name,
@@ -203,7 +209,7 @@ async function runGroqToolRounds(
 
 async function runAnthropicToolRounds(
   messages,
-  { signal, enableTools, modelId, onProgress, defaultCountrycodes = null }
+  { signal, enableTools, modelId, onProgress }
 ) {
   let working = [...messages];
   let lastUsage = null;
@@ -262,7 +268,7 @@ async function runAnthropicToolRounds(
     });
 
     for (const call of toolCalls) {
-      const result = await executeToolCall(call, { defaultCountrycodes });
+      const result = await executeToolCall(call);
       const content = compactToolResult(result);
       trace.push({
         name: call.function?.name,
@@ -343,6 +349,168 @@ function emitDoneContent(controller, encoder, text) {
   }
 }
 
+async function forwardBridgeSse(response, controller, encoder) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let usagePayload = null;
+
+  const forwardEvent = (rawEvent) => {
+    const lines = rawEvent.split("\n");
+    let skip = false;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      const payload = trimmed.slice(5).trim();
+      if (payload === "[DONE]") {
+        skip = true;
+        continue;
+      }
+      if (!payload) continue;
+      try {
+        const parsed = JSON.parse(payload);
+        if (parsed?.usage) usagePayload = parsed.usage;
+        if (parsed?.error?.message) {
+          throw new Error(parsed.error.message);
+        }
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          // ignore partial JSON
+        } else {
+          throw error;
+        }
+      }
+    }
+    if (!skip && rawEvent.trim()) {
+      controller.enqueue(encoder.encode(`${rawEvent}\n\n`));
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let separatorIndex = buffer.indexOf("\n\n");
+    while (separatorIndex !== -1) {
+      const event = buffer.slice(0, separatorIndex);
+      buffer = buffer.slice(separatorIndex + 2);
+      forwardEvent(event);
+      separatorIndex = buffer.indexOf("\n\n");
+    }
+  }
+  if (buffer.trim()) forwardEvent(buffer);
+  return usagePayload;
+}
+
+async function handleSiriCompletions(
+  c,
+  {
+    messages,
+    wantStream,
+    maxTokens,
+    modelId,
+    signal,
+    enableTools,
+  }
+) {
+  const bridgeOpts = {
+    signal,
+    max_tokens: maxTokens,
+    enable_tools: enableTools,
+  };
+
+  const bridgeMessages = toBridgeMessages(messages);
+
+  try {
+    if (!wantStream) {
+      const { data } = await bridgeChatCompletion(bridgeMessages, bridgeOpts);
+      const appUsage = await recordFromBridgeUsage(data.usage || {}, null, modelId);
+      return c.json({
+        ...data,
+        model: data.model || modelId,
+        app_usage: appUsage,
+      });
+    }
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      async start(controller) {
+        try {
+          sseWrite(controller, encoder, { type: "status", status: "start" });
+          if (enableTools) {
+            sseWrite(controller, encoder, {
+              type: "status",
+              status: "tools",
+              round: 1,
+            });
+          }
+          const { response } = await bridgeChatCompletionStream(
+            bridgeMessages,
+            bridgeOpts
+          );
+          const usagePayload = await forwardBridgeSse(
+            response,
+            controller,
+            encoder
+          );
+          const appUsage = await recordFromBridgeUsage(
+            usagePayload || {},
+            null,
+            modelId
+          );
+          sseWrite(controller, encoder, {
+            type: "app_usage",
+            usage: appUsage,
+          });
+          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+          controller.close();
+        } catch (error) {
+          if (error?.name === "AbortError") {
+            controller.close();
+            return;
+          }
+          const message =
+            error?.code === "bridge_offline" ||
+            /bridge offline/i.test(error?.message || "")
+              ? "Siri bridge offline"
+              : error?.message || "Chat failed";
+          sseWrite(controller, encoder, {
+            error: {
+              message,
+              code: error?.code || "bridge_offline",
+            },
+          });
+          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+          controller.close();
+        }
+      },
+    });
+
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      },
+    });
+  } catch (error) {
+    const offline =
+      error?.code === "bridge_offline" ||
+      /bridge offline/i.test(error?.message || "");
+    return c.json(
+      {
+        error: {
+          message: offline
+            ? "Siri bridge offline"
+            : error?.message || "Chat failed",
+          code: offline ? "bridge_offline" : undefined,
+        },
+      },
+      error?.status || (offline ? 503 : 500)
+    );
+  }
+}
+
 export async function handleChatCompletions(c) {
   const body = await c.req.json().catch(() => ({}));
   const incoming = Array.isArray(body.messages) ? body.messages : [];
@@ -360,16 +528,10 @@ export async function handleChatCompletions(c) {
     );
   }
 
-  if (grant.provider === "local_siri") {
-    return c.json(
-      { error: { message: "Siri bridge offline", code: "bridge_offline" } },
-      503
-    );
-  }
-
   if (
     grant.provider !== GROQ_PROVIDER &&
-    grant.provider !== ANTHROPIC_PROVIDER
+    grant.provider !== ANTHROPIC_PROVIDER &&
+    grant.provider !== LOCAL_SIRI_PROVIDER
   ) {
     return c.json(
       { error: { message: `Unsupported provider: ${grant.provider}` } },
@@ -379,6 +541,7 @@ export async function handleChatCompletions(c) {
 
   const modelId = grant.modelId;
   const isAnthropic = grant.provider === ANTHROPIC_PROVIDER;
+  const isSiri = grant.provider === LOCAL_SIRI_PROVIDER;
   const enableTools =
     body.enable_tools !== false &&
     body.stream === true &&
@@ -387,11 +550,18 @@ export async function handleChatCompletions(c) {
   const maxTokens = clampMaxTokens(body.max_tokens);
   const messages = injectDateTimeIntoMessages(incoming);
   const signal = c.req.raw.signal;
-  const defaultCountrycodes = countrycodesFromAcceptLanguage(
-    c.req.header("accept-language")
-  );
-
   try {
+    if (isSiri) {
+      return await handleSiriCompletions(c, {
+        messages,
+        wantStream,
+        maxTokens,
+        modelId,
+        signal,
+        enableTools,
+      });
+    }
+
     if (!wantStream) {
       if (isAnthropic) {
         const { data, headers } = await anthropicChatCompletion(
@@ -467,14 +637,12 @@ export async function handleChatCompletions(c) {
                 signal,
                 enableTools,
                 modelId,
-                defaultCountrycodes,
                 onProgress: (event) => sseWrite(controller, encoder, event),
               })
             : await runGroqToolRounds(messages, {
                 signal,
                 enableTools,
                 modelId,
-                defaultCountrycodes,
                 onProgress: (event) => sseWrite(controller, encoder, event),
               });
 
