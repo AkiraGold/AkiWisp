@@ -15,6 +15,7 @@ import { LOCAL_USER_ID } from "./user.js";
 
 const app = new Hono();
 const PORT = Number(process.env.PORT) || 8787;
+const HOST = process.env.HOST || "127.0.0.1";
 
 app.use(
   "*",
@@ -88,7 +89,8 @@ app.post("/api/chat/completions", (c) => handleChatCompletions(c));
 
 export default {
   port: PORT,
+  hostname: HOST,
   fetch: app.fetch,
 };
 
-console.log(`API listening on http://localhost:${PORT}`);
+console.log(`API listening on http://${HOST}:${PORT}`);

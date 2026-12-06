@@ -14,7 +14,18 @@ async function getBrowser() {
 }
 
 export async function browsePage(rawUrl) {
-  const url = assertPublicHttpUrl(rawUrl);
+  let url;
+  try {
+    url = await assertPublicHttpUrl(rawUrl);
+  } catch (error) {
+    return {
+      ok: false,
+      url: String(rawUrl || ""),
+      engine: "playwright",
+      error: String(error?.message || error),
+    };
+  }
+
   let context;
   try {
     const browser = await getBrowser();
@@ -25,12 +36,25 @@ export async function browsePage(rawUrl) {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
+
+    await page.route("**/*", async (route) => {
+      try {
+        await assertPublicHttpUrl(route.request().url());
+        await route.continue();
+      } catch {
+        await route.abort("blockedbyclient");
+      }
+    });
+
     const response = await page.goto(url.href, {
       waitUntil: "domcontentloaded",
     });
     await page.waitForTimeout(800);
-    const html = await page.content();
+
     const finalUrl = page.url();
+    await assertPublicHttpUrl(finalUrl);
+
+    const html = await page.content();
     const extracted = extractReadable(html, finalUrl);
     return {
       ok: true,

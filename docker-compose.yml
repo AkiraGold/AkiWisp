@@ -4,7 +4,7 @@ services:
     container_name: akiwisp-db
     restart: unless-stopped
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -22,10 +22,10 @@ services:
     container_name: akiwisp-searxng
     restart: unless-stopped
     ports:
-      - "8088:8080"
+      - "127.0.0.1:8088:8080"
     environment:
-      SEARXNG_BASE_URL: http://localhost:8088/
-      SEARXNG_SECRET: akiwisp-dev-secret
+      SEARXNG_BASE_URL: http://127.0.0.1:8088/
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-akiwisp-local-searxng-change-me}
     volumes:
       - ./server/searxng:/etc/searxng:rw
 

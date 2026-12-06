@@ -1,3 +1,5 @@
+import dns from "node:dns/promises";
+import net from "node:net";
 import { Readability } from "@mozilla/readability";
 import { JSDOM } from "jsdom";
 
@@ -5,34 +7,109 @@ const USER_AGENT =
   "Mozilla/5.0 (compatible; AkiWisp/0.1; +https://localhost) AppleWebKit/537.36";
 const MAX_BYTES = 1_500_000;
 const MAX_TEXT = 12_000;
+const MAX_REDIRECTS = 5;
 
 const BLOCKED_HOSTS = new Set([
   "localhost",
-  "127.0.0.1",
-  "0.0.0.0",
-  "::1",
   "metadata.google.internal",
+  "host.docker.internal",
+  "kubernetes.docker.internal",
+  "docker.for.mac.localhost",
+  "docker.for.mac.host.internal",
 ]);
 
-export function assertPublicHttpUrl(rawUrl) {
+function normalizeHostname(hostname) {
+  return String(hostname || "")
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+}
+
+export function isPrivateIp(ip) {
+  const value = String(ip || "").toLowerCase();
+  if (!value) return true;
+
+  if (value.startsWith("::ffff:")) {
+    return isPrivateIp(value.slice(7));
+  }
+
+  if (net.isIPv4(value)) {
+    const parts = value.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((part) => Number.isNaN(part))) {
+      return true;
+    }
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 192 && b === 0) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+
+  if (net.isIPv6(value)) {
+    if (value === "::" || value === "::1") return true;
+    if (value.startsWith("fc") || value.startsWith("fd")) return true;
+    if (value.startsWith("fe80:") || value.startsWith("fe8") || value.startsWith("fe9")) {
+      return true;
+    }
+    if (value.startsWith("fea") || value.startsWith("feb")) return true;
+    return false;
+  }
+
+  return true;
+}
+
+export async function assertPublicHttpUrl(rawUrl) {
   let url;
   try {
     url = new URL(String(rawUrl || ""));
   } catch {
     throw new Error("Invalid URL");
   }
+
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new Error("Only http/https URLs are allowed");
   }
-  const host = url.hostname.toLowerCase();
+  if (url.username || url.password) {
+    throw new Error("URLs with credentials are not allowed");
+  }
+
+  const host = normalizeHostname(url.hostname);
   if (
+    !host ||
     BLOCKED_HOSTS.has(host) ||
     host.endsWith(".local") ||
     host.endsWith(".internal") ||
-    /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|169\.254\.)/.test(host)
+    host.endsWith(".localhost")
   ) {
     throw new Error("That host is not allowed");
   }
+
+  if (net.isIP(host)) {
+    if (isPrivateIp(host)) {
+      throw new Error("That host is not allowed");
+    }
+    return url;
+  }
+
+  let addresses;
+  try {
+    addresses = await dns.lookup(host, { all: true, verbatim: true });
+  } catch {
+    throw new Error("Could not resolve host");
+  }
+  if (!addresses.length) {
+    throw new Error("Could not resolve host");
+  }
+  for (const entry of addresses) {
+    if (isPrivateIp(entry.address)) {
+      throw new Error("That host is not allowed");
+    }
+  }
+
   return url;
 }
 
@@ -52,24 +129,58 @@ function extractReadable(html, url) {
 }
 
 export async function fetchUrl(rawUrl) {
-  const url = assertPublicHttpUrl(rawUrl);
+  let currentUrl = null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
 
   try {
-    const response = await fetch(url, {
-      headers: {
-        "User-Agent": USER_AGENT,
-        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      },
-      signal: controller.signal,
-      redirect: "follow",
-    });
+    currentUrl = await assertPublicHttpUrl(rawUrl);
+    let response = null;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      response = await fetch(currentUrl, {
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept:
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+        signal: controller.signal,
+        redirect: "manual",
+      });
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (!location) {
+          return {
+            ok: false,
+            url: currentUrl.href,
+            status: response.status,
+            error: `Redirect without Location (${response.status})`,
+          };
+        }
+        if (hop === MAX_REDIRECTS) {
+          return {
+            ok: false,
+            url: currentUrl.href,
+            status: response.status,
+            error: "Too many redirects",
+          };
+        }
+        currentUrl = await assertPublicHttpUrl(
+          new URL(location, currentUrl).href
+        );
+        continue;
+      }
+      break;
+    }
+
+    if (!response) {
+      return { ok: false, url: currentUrl.href, error: "Empty response" };
+    }
 
     if (!response.ok) {
       return {
         ok: false,
-        url: url.href,
+        url: currentUrl.href,
         status: response.status,
         error: `Fetch failed (${response.status})`,
       };
@@ -80,7 +191,7 @@ export async function fetchUrl(rawUrl) {
     if (buffer.length > MAX_BYTES) {
       return {
         ok: false,
-        url: url.href,
+        url: currentUrl.href,
         status: response.status,
         error: "Response too large",
       };
@@ -90,7 +201,7 @@ export async function fetchUrl(rawUrl) {
     if (!/html|xml|text\//i.test(contentType) && !/<html/i.test(html)) {
       return {
         ok: true,
-        url: url.href,
+        url: currentUrl.href,
         status: response.status,
         contentType,
         title: "",
@@ -99,10 +210,10 @@ export async function fetchUrl(rawUrl) {
       };
     }
 
-    const extracted = extractReadable(html, response.url || url.href);
+    const extracted = extractReadable(html, currentUrl.href);
     return {
       ok: true,
-      url: response.url || url.href,
+      url: currentUrl.href,
       status: response.status,
       contentType,
       ...extracted,
@@ -110,7 +221,7 @@ export async function fetchUrl(rawUrl) {
   } catch (error) {
     return {
       ok: false,
-      url: url.href,
+      url: currentUrl?.href || String(rawUrl || ""),
       error:
         error?.name === "AbortError"
           ? "Fetch timed out"
