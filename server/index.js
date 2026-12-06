@@ -11,6 +11,7 @@ import {
 import { handleChatCompletions } from "./completions.js";
 import { listEnabledModels } from "./credentials.js";
 import { getCurrentDateTime } from "./datetime.js";
+import { geocodePlace } from "./geocode.js";
 import { getDefaultGroqModelId } from "./models/groqCatalog.js";
 import { getUsageSnapshot } from "./usage.js";
 import { LOCAL_USER_ID } from "./user.js";
@@ -53,6 +54,15 @@ app.get("/api/usage", async (c) => {
   const model = c.req.query("model") || null;
   const usage = await getUsageSnapshot(model);
   return c.json({ usage });
+});
+
+app.get("/api/geocode", async (c) => {
+  const q = c.req.query("q") || "";
+  const result = await geocodePlace(q);
+  if (!result.ok) {
+    return c.json({ error: { message: result.error || "Geocode failed" } }, 404);
+  }
+  return c.json(result);
 });
 
 app.get("/api/chats", async (c) => {
@@ -101,6 +111,7 @@ app.post("/api/chat/completions", (c) => handleChatCompletions(c));
 export default {
   port: PORT,
   hostname: HOST,
+  idleTimeout: 255,
   fetch: app.fetch,
 };
 

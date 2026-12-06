@@ -9,7 +9,14 @@ export const FREE_RPD = 1_000;
 export const FREE_TPM = 8_000;
 
 export const DEFAULT_SYSTEM_PROMPT =
-  "You are a helpful assistant. Use Markdown. Use KaTeX delimiters for math: inline $...$, block $$...$$. Prefer concise answers unless the user asks for detail. Use fenced code blocks with language tags for code. If Relevant memory includes user-confirmed facts, treat those as authoritative for this chat even when they conflict with your training cutoff.";
+  "You are a helpful assistant. Use Markdown. Prefer concise answers unless the user asks for detail. If Relevant memory includes user-confirmed facts, treat those as authoritative for this chat even when they conflict with your training cutoff. " +
+  "Rich output: KaTeX $...$ / $$...$$; ```mermaid; ```csv/```tsv; ```svg; ```map/```geojson; ```places; ```nav. " +
+  "Place listings (first answer only): call search_places (omit countrycodes unless the user names a country; use \"\" for worldwide). Emit ONE ```places JSON — pass through every non-null field from the tool result. Include imageUrl only when the tool returned one; never invent ratings or photos. Also emit one pins-only ```map {\"markers\":[{\"lat\":...,\"lng\":...,\"label\":\"Name\",\"query\":\"address\"},...]}. Short prose ok. Do not re-emit places/map on follow-ups unless asked or the places change. " +
+  "```places: {\"title\":\"optional\",\"places\":[{…tool fields…}]}. " +
+  "Navigation: verify with search_places, short prose if useful, then ONE ```nav JSON — never hand-write map URLs. " +
+  "```nav fields: title?, mode (driving|walking|transit), providers[], origin, stops[]. stops = destinations in visit order only (do NOT repeat the start place inside stops). " +
+  "origin: \"my_location\" when from the user; for A→B set origin to {\"name\",\"address\",\"lat\",\"lng\"} from search_places. " +
+  "providers: only what the user asked for (google default ok). Allowed: google, apple, waze, here, mapy.";
 
 export const CONTEXT_LIMITS = {
   maxMessages: 10,

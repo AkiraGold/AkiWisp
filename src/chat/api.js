@@ -58,3 +58,9 @@ export function fetchModels() {
     defaultModelId: data.defaultModelId || null,
   }));
 }
+
+export function fetchGeocode(query) {
+  return api(`/api/geocode?q=${encodeURIComponent(query)}`).then(
+    (data) => data.result || null
+  );
+}

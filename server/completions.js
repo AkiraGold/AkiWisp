@@ -7,16 +7,86 @@ import {
   headerMap,
 } from "./groq.js";
 import { GROQ_PROVIDER, modelSupportsTools } from "./models/groqCatalog.js";
+import { countrycodesFromAcceptLanguage } from "./locale.js";
 import { TOOL_DEFINITIONS, executeToolCall } from "./tools/index.js";
 import { getUsageSnapshot, recordFromGroqUsage } from "./usage.js";
 
 const MAX_TOOL_ROUNDS = 4;
+const MAX_TOOL_RESULT_CHARS = 3_500;
 
 function sseWrite(controller, encoder, payload) {
   controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
 }
 
-async function runToolRounds(messages, { signal, enableTools, modelId }) {
+function compactToolResult(result) {
+  const raw = JSON.stringify(result ?? null);
+  if (raw.length <= MAX_TOOL_RESULT_CHARS) return raw;
+
+  if (result && typeof result === "object") {
+    const next = { ...result };
+    if (typeof next.text === "string" && next.text.length > 1_500) {
+      next.text = `${next.text.slice(0, 1_500)}…`;
+    }
+    if (Array.isArray(next.results)) {
+      next.results = next.results.slice(0, 5).map((item) => ({
+        title: item?.title,
+        url: item?.url,
+        snippet: String(item?.snippet || "").slice(0, 180),
+      }));
+    }
+    const trimmed = JSON.stringify(next);
+    if (trimmed.length <= MAX_TOOL_RESULT_CHARS) return trimmed;
+  }
+
+  return `${raw.slice(0, MAX_TOOL_RESULT_CHARS - 1)}…`;
+}
+
+function flattenMessagesForFinalAnswer(messages, trace = []) {
+  const base = [];
+  for (const message of messages) {
+    if (!message || typeof message !== "object") continue;
+    if (message.role === "tool") continue;
+    if (message.role === "assistant" && Array.isArray(message.tool_calls)) {
+      continue;
+    }
+    base.push({
+      role: message.role,
+      content:
+        typeof message.content === "string"
+          ? message.content
+          : message.content == null
+            ? ""
+            : String(message.content),
+    });
+  }
+
+  if (trace.length) {
+    const lines = trace.map((item, index) => {
+      const args =
+        typeof item.arguments === "string"
+          ? item.arguments
+          : JSON.stringify(item.arguments || {});
+      const result = compactToolResult(item.result);
+      return `${index + 1}. ${item.name || "tool"}(${args}) → ${result}`;
+    });
+    base.push({
+      role: "assistant",
+      content: `Tool results:\n${lines.join("\n")}`,
+    });
+  }
+
+  base.push({
+    role: "user",
+    content:
+      "Using the tool results above, give the final answer to my latest question now. Do not call tools.",
+  });
+  return base;
+}
+
+async function runToolRounds(
+  messages,
+  { signal, enableTools, modelId, onProgress, defaultCountrycodes = null }
+) {
   let working = [...messages];
   let lastUsage = null;
   let lastHeaders = null;
@@ -35,6 +105,7 @@ async function runToolRounds(messages, { signal, enableTools, modelId }) {
   }
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+    onProgress?.({ type: "status", status: "tools", round: round + 1 });
     const { data, headers } = await groqChatCompletion(
       {
         messages: working,
@@ -72,7 +143,8 @@ async function runToolRounds(messages, { signal, enableTools, modelId }) {
     });
 
     for (const call of toolCalls) {
-      const result = await executeToolCall(call);
+      const result = await executeToolCall(call, { defaultCountrycodes });
+      const content = compactToolResult(result);
       trace.push({
         name: call.function?.name,
         arguments: call.function?.arguments,
@@ -81,7 +153,7 @@ async function runToolRounds(messages, { signal, enableTools, modelId }) {
       working.push({
         role: "tool",
         tool_call_id: call.id,
-        content: JSON.stringify(result),
+        content,
       });
     }
   }
@@ -180,6 +252,9 @@ export async function handleChatCompletions(c) {
   const wantStream = Boolean(body.stream);
   const messages = injectDateTimeIntoMessages(incoming);
   const signal = c.req.raw.signal;
+  const defaultCountrycodes = countrycodesFromAcceptLanguage(
+    c.req.header("accept-language")
+  );
 
   try {
     if (!wantStream) {
@@ -215,10 +290,13 @@ export async function handleChatCompletions(c) {
     const stream = new ReadableStream({
       async start(controller) {
         try {
+          sseWrite(controller, encoder, { type: "status", status: "start" });
           const toolPass = await runToolRounds(messages, {
             signal,
             enableTools,
             modelId,
+            defaultCountrycodes,
+            onProgress: (event) => sseWrite(controller, encoder, event),
           });
 
           if (toolPass.trace.length) {
@@ -252,10 +330,13 @@ export async function handleChatCompletions(c) {
             return;
           }
 
+          const finalMessages = flattenMessagesForFinalAnswer(
+            toolPass.messages,
+            toolPass.trace
+          );
           const response = await groqChatCompletionStream(
             {
-              messages: toolPass.messages,
-              tool_choice: "none",
+              messages: finalMessages,
               temperature: body.temperature,
               max_tokens: body.max_tokens,
             },

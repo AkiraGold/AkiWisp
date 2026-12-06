@@ -37,19 +37,38 @@ export function getErrorMessage(error) {
   if (error?.canceled || error?.name === "AbortError") {
     return "Request canceled";
   }
-  return (
+  const message =
     error?.response?.data?.error?.message ||
     error?.error?.message ||
     error?.message ||
-    "Something went wrong. Please try again."
+    "Something went wrong. Please try again.";
+
+  const rate = String(message).match(
+    /tokens per minute \(TPM\).*?try again in\s+([0-9]+(?:\.[0-9]+)?)\s*s/i
   );
+  if (rate) {
+    const wait = Math.ceil(Number(rate[1]));
+    return `Groq TPM rate limit hit. Wait ~${wait}s, then retry — or switch to a lighter model / shorter prompt.`;
+  }
+  if (/rate limit reached/i.test(message)) {
+    return "Groq rate limit hit. Wait a few seconds and retry, or switch models.";
+  }
+  return message;
 }
 
-async function postChat(messages, extras = {}, { signal, model } = {}) {
+async function postChat(
+  messages,
+  extras = {},
+  { signal, model } = {}
+) {
   const response = await fetch(API_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      "Accept-Language":
+        typeof navigator !== "undefined"
+          ? navigator.languages?.join(",") || navigator.language || ""
+          : "",
     },
     body: JSON.stringify({
       model: model || MODEL,
@@ -90,6 +109,10 @@ export async function streamChatCompletion(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        "Accept-Language":
+          typeof navigator !== "undefined"
+            ? navigator.languages?.join(",") || navigator.language || ""
+            : "",
       },
       body: JSON.stringify({
         model: model || MODEL,

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -7,8 +7,47 @@ import rehypeHighlight from "rehype-highlight";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import "highlight.js/styles/github.css";
+import CsvTable from "./markdown/CsvTable";
+import MapPreview from "./markdown/MapPreview";
+import MermaidView from "./markdown/MermaidView";
+import NavPreview from "./markdown/NavPreview";
+import PlacesPreview from "./markdown/PlacesPreview";
+import { PlaceSelectionProvider } from "./markdown/placeSelection";
+import SvgPreview from "./markdown/SvgPreview";
 
 const MATH_FENCE_LANGS = new Set(["math", "latex", "tex", "katex"]);
+const MERMAID_LANGS = new Set(["mermaid"]);
+const CSV_LANGS = new Set(["csv"]);
+const TSV_LANGS = new Set(["tsv"]);
+const SVG_LANGS = new Set(["svg"]);
+const MAP_LANGS = new Set(["map", "geojson"]);
+const NAV_LANGS = new Set(["nav", "navigate", "navigation"]);
+const PLACES_LANGS = new Set(["places", "place"]);
+const MARKDOWN_FENCE_LANGS = new Set(["markdown", "md"]);
+const DEFER_WHILE_STREAMING = new Set([
+  "mermaid",
+  "svg",
+  "map",
+  "geojson",
+  "nav",
+  "navigate",
+  "navigation",
+  "places",
+  "place",
+]);
+const ONLY_MD_LINK_RE =
+  /^\s*\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)\s*$/;
+
+/** Keep Google waypoint `|` from being parsed as a GFM table column. */
+function sanitizeMarkdownLinks(text) {
+  return String(text || "").replace(
+    /\[([^\]]*)\]\((<?)(https?:\/\/[^)\s>]+)(>?)\)/g,
+    (full, label, open, url, close) => {
+      const fixed = url.replace(/\|/g, "%7C");
+      return `[${label}](${open}${fixed}${close})`;
+    }
+  );
+}
 
 function extractText(node) {
   if (node == null || typeof node === "boolean") return "";
@@ -95,14 +134,83 @@ function MathBlock({ source }) {
   );
 }
 
-function CodeBlock({ className, children, ...props }) {
+function CodeBlock({ className, children, deferInteractive = false, ...props }) {
   const [copied, setCopied] = useState(false);
   const match = /language-([\w+-]+)/.exec(className || "");
-  const language = match?.[1];
+  const language = (match?.[1] || "").toLowerCase();
   const plainCode = extractText(children).replace(/\n$/, "");
+  const defer = deferInteractive && DEFER_WHILE_STREAMING.has(language);
 
-  if (language && MATH_FENCE_LANGS.has(language.toLowerCase())) {
+  if (language && MATH_FENCE_LANGS.has(language)) {
     return <MathBlock source={plainCode} />;
+  }
+  if (MERMAID_LANGS.has(language)) {
+    return defer ? (
+      <DeferredFence language="mermaid" />
+    ) : (
+      <MermaidView source={plainCode} />
+    );
+  }
+  if (CSV_LANGS.has(language)) {
+    return <CsvTable source={plainCode} delimiter="," language="csv" />;
+  }
+  if (TSV_LANGS.has(language)) {
+    return <CsvTable source={plainCode} delimiter={"\t"} language="tsv" />;
+  }
+  if (SVG_LANGS.has(language)) {
+    return defer ? <DeferredFence language="svg" /> : <SvgPreview source={plainCode} />;
+  }
+  if (MAP_LANGS.has(language)) {
+    return (
+      <MapPreview source={plainCode} language={language} defer={defer} />
+    );
+  }
+  if (NAV_LANGS.has(language)) {
+    return <NavPreview source={plainCode} language="nav" defer={defer} />;
+  }
+  if (PLACES_LANGS.has(language)) {
+    return (
+      <PlacesPreview source={plainCode} language="places" defer={defer} />
+    );
+  }
+
+  // Models often wrap nav deep links in ```markdown — render as real links.
+  const linkOnly = plainCode.match(ONLY_MD_LINK_RE);
+  if (linkOnly) {
+    return (
+      <p className="markdown-body__nav-link">
+        <a href={linkOnly[2]} target="_blank" rel="noreferrer noopener">
+          {linkOnly[1]}
+        </a>
+      </p>
+    );
+  }
+  if (MARKDOWN_FENCE_LANGS.has(language)) {
+    return (
+      <div className="markdown-body markdown-body--nested">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{
+            a({ href, children, ...anchorProps }) {
+              const external = /^https?:\/\//i.test(href || "");
+              return (
+                <a
+                  href={href}
+                  {...anchorProps}
+                  {...(external
+                    ? { target: "_blank", rel: "noreferrer noopener" }
+                    : {})}
+                >
+                  {children}
+                </a>
+              );
+            },
+          }}
+        >
+          {plainCode}
+        </ReactMarkdown>
+      </div>
+    );
   }
 
   const copy = async () => {
@@ -132,37 +240,73 @@ function CodeBlock({ className, children, ...props }) {
   );
 }
 
-export default function MarkdownMessage({ content, className = "" }) {
+function DeferredFence({ language }) {
   return (
-    <div className={`markdown-body ${className}`}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeHighlight, rehypeKatex]}
-        components={{
-          code({ className: codeClassName, children, ...props }) {
-            const isBlock =
-              extractText(children).includes("\n") ||
-              /language-/.test(codeClassName || "");
-            if (!isBlock) {
-              return (
-                <code className={codeClassName} {...props}>
-                  {children}
-                </code>
-              );
-            }
-            return (
-              <CodeBlock className={codeClassName} {...props}>
-                {children}
-              </CodeBlock>
-            );
-          },
-          pre({ children }) {
-            return <>{children}</>;
-          },
-        }}
-      >
-        {content}
-      </ReactMarkdown>
+    <div className="code-block rich-fence">
+      <div className="code-block__header">
+        <span className="code-block__lang">{language}</span>
+      </div>
+      <div className="rich-fence__preview">
+        <div className="rich-fence__loading">Preview when reply finishes…</div>
+      </div>
     </div>
   );
 }
+
+function MarkdownMessage({ content, className = "", streaming = false }) {
+  const safeContent = sanitizeMarkdownLinks(content);
+  return (
+    <PlaceSelectionProvider>
+      <div className={`markdown-body ${className}`}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkMath]}
+          rehypePlugins={[rehypeHighlight, rehypeKatex]}
+          components={{
+            a({ href, children, ...props }) {
+              const external = /^https?:\/\//i.test(href || "");
+              return (
+                <a
+                  href={href}
+                  {...props}
+                  {...(external
+                    ? { target: "_blank", rel: "noreferrer noopener" }
+                    : {})}
+                >
+                  {children}
+                </a>
+              );
+            },
+            code({ className: codeClassName, children, ...props }) {
+              const isBlock =
+                extractText(children).includes("\n") ||
+                /language-/.test(codeClassName || "");
+              if (!isBlock) {
+                return (
+                  <code className={codeClassName} {...props}>
+                    {children}
+                  </code>
+                );
+              }
+              return (
+                <CodeBlock
+                  className={codeClassName}
+                  deferInteractive={streaming}
+                  {...props}
+                >
+                  {children}
+                </CodeBlock>
+              );
+            },
+            pre({ children }) {
+              return <>{children}</>;
+            },
+          }}
+        >
+          {safeContent}
+        </ReactMarkdown>
+      </div>
+    </PlaceSelectionProvider>
+  );
+}
+
+export default memo(MarkdownMessage);

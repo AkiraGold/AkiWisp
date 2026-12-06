@@ -89,9 +89,19 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
     }
   }, [renamingId]);
 
+  const lastMessage = activeMessages[activeMessages.length - 1];
+  const scrollSig = [
+    activeChat,
+    isSending,
+    activeMessages.length,
+    lastMessage?.id,
+    lastMessage?.streaming ? 1 : 0,
+    lastMessage?.content?.length ?? 0,
+  ].join(":");
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chats, activeChat, isSending, activeMessages]);
+  }, [scrollSig]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -311,6 +321,7 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
                     ) : (
                       <MarkdownMessage
                         content={msg.content}
+                        streaming={Boolean(msg.streaming)}
                         className={
                           msg.role === "user" ? "markdown-body--on-primary" : ""
                         }

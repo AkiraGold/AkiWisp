@@ -545,6 +545,7 @@ export function useChatSession({ onUsageChange } = {}) {
         contextMeta: request.contextMeta || null,
       });
       setUserInput("");
+      setIsSending(true);
 
       setChats((prevChats) =>
         prevChats.map((chat) =>
@@ -611,6 +612,7 @@ export function useChatSession({ onUsageChange } = {}) {
       messages: request.messages,
       contextMeta: request.contextMeta || null,
     });
+    setIsSending(true);
 
     setChats((prevChats) =>
       prevChats.map((chat) =>

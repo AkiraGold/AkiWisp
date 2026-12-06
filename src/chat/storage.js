@@ -37,10 +37,12 @@ function normalizeMessage(message) {
 
 function ensureSystemMessage(messages) {
   const normalized = messages.map(normalizeMessage).filter(Boolean);
-  if (normalized.some((message) => message.role === "system")) {
-    return normalized;
-  }
-  return [createMessage("system", DEFAULT_SYSTEM_PROMPT), ...normalized];
+  const withoutSystem = normalized.filter((message) => message.role !== "system");
+  const existing = normalized.find((message) => message.role === "system");
+  const system = existing
+    ? { ...existing, content: DEFAULT_SYSTEM_PROMPT }
+    : createMessage("system", DEFAULT_SYSTEM_PROMPT);
+  return [system, ...withoutSystem];
 }
 
 function normalizeMemory(memory = {}) {

@@ -377,7 +377,10 @@ function scoreEntry(queryTerms, entry, currentChatId) {
   return score;
 }
 
-export function retrieveRelevantMemory(query, { currentChatId = null, excludeTexts = [] } = {}) {
+export function retrieveRelevantMemory(
+  query,
+  { currentChatId = null, excludeTexts = [], currentChatOnly = false } = {}
+) {
   const queryTerms = extractTerms(query);
   if (!queryTerms.length) {
     return { block: "", count: 0, fromOtherChats: 0 };
@@ -389,6 +392,10 @@ export function retrieveRelevantMemory(query, { currentChatId = null, excludeTex
 
   const scored = loadGlobalMemory()
     .filter((entry) => !exclude.has(entry.text))
+    .filter((entry) => {
+      if (!currentChatOnly) return true;
+      return entry.chatId == null || entry.chatId === currentChatId;
+    })
     .map((entry) => ({
       entry,
       score: scoreEntry(queryTerms, entry, currentChatId),

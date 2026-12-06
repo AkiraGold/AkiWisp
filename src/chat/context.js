@@ -6,6 +6,13 @@ function isConversationMessage(message) {
   return message?.role === "user" || message?.role === "assistant";
 }
 
+const FRESH_LOOKUP_RE =
+  /\b(show me|find|search|look up|locations? of|nearest|nearby|directions?|navigate|latest|current|weather|news)\b/i;
+
+function shouldPreferFreshLookup(text) {
+  return FRESH_LOOKUP_RE.test(String(text || ""));
+}
+
 export function buildHistorySummary(messages) {
   const summaryLines = messages
     .filter(isConversationMessage)
@@ -53,9 +60,11 @@ export function buildApiMessages(chat, nextUserMessage) {
   const fallbackSummary = buildHistorySummary(omitted) || chat.memory?.summary || "";
   let summary = compressed || fallbackSummary;
   let usedCompressedSummary = Boolean(compressed);
+  const currentChatOnly = shouldPreferFreshLookup(nextUserMessage.content);
   let recall = retrieveRelevantMemory(nextUserMessage.content, {
     currentChatId: chat.id,
     excludeTexts: selected.map((message) => message.content),
+    currentChatOnly,
   });
   let memoryMessages = [recall.block, summary].filter(Boolean);
 
@@ -73,6 +82,7 @@ export function buildApiMessages(chat, nextUserMessage) {
     recall = retrieveRelevantMemory(nextUserMessage.content, {
       currentChatId: chat.id,
       excludeTexts: selected.map((message) => message.content),
+      currentChatOnly,
     });
     memoryMessages = [recall.block, summary].filter(Boolean);
   }
