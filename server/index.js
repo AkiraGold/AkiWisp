@@ -13,6 +13,7 @@ import { listEnabledModels } from "./credentials.js";
 import { getCurrentDateTime } from "./datetime.js";
 import { geocodePlace } from "./geocode.js";
 import { getDefaultGroqModelId } from "./models/groqCatalog.js";
+import { assertLocalApiRequest } from "./requestGuard.js";
 import { getUsageSnapshot } from "./usage.js";
 import { LOCAL_USER_ID } from "./user.js";
 
@@ -33,6 +34,15 @@ app.use(
     allowMethods: ["GET", "PUT", "POST", "PATCH", "DELETE", "OPTIONS"],
   })
 );
+
+app.use("/api/*", async (c, next) => {
+  if (c.req.method === "OPTIONS") return next();
+  const blocked = assertLocalApiRequest(c, {
+    requireJson: ["POST", "PUT", "PATCH"].includes(c.req.method),
+  });
+  if (blocked) return blocked;
+  return next();
+});
 
 app.get("/api/health", (c) =>
   c.json({

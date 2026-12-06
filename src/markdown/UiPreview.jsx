@@ -1,9 +1,46 @@
 import { memo, useMemo, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { ChartView } from "./ChartPreview";
 import { parseChartPayload } from "./chartData";
+import { useChatUiActions } from "./chatUiActions";
 import { deltaToneClass } from "./deltaTone";
 import FenceFrame from "./FenceFrame";
-import { parseUiTree } from "./uiTree";
+import { formatFormPayload, parseUiTree } from "./uiTree";
+
+function normalizeNoteText(text) {
+  let value = String(text ?? "").replace(/\\n/g, "\n").trim();
+  if (!value.includes("\n") && (value.match(/\s-\s/g) || []).length >= 2) {
+    value = value.replace(/\s+-\s+/g, "\n- ");
+  }
+  return value;
+}
+
+function TextLeaf({ text }) {
+  const source = useMemo(() => normalizeNoteText(text), [text]);
+  return (
+    <div className="rich-ui__text">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          pre: ({ children }) => (
+            <pre className="rich-ui__text-pre">{children}</pre>
+          ),
+          code: ({ children }) => (
+            <code className="rich-ui__text-code">{children}</code>
+          ),
+          a: ({ href, children }) => (
+            <a href={href} target="_blank" rel="noreferrer noopener">
+              {children}
+            </a>
+          ),
+        }}
+      >
+        {source}
+      </ReactMarkdown>
+    </div>
+  );
+}
 
 function HeaderLeaf({ node }) {
   return (
@@ -235,7 +272,7 @@ function TogglesLeaf({ node, values, onToggle }) {
   );
 }
 
-function ButtonsLeaf({ node, pressed, onPress }) {
+function ButtonsLeaf({ node, pressed, onPress, onAction }) {
   return (
     <div className="rich-ui__leaf">
       {node.title ? <div className="rich-ui__leaf-title">{node.title}</div> : null}
@@ -250,13 +287,260 @@ function ButtonsLeaf({ node, pressed, onPress }) {
               className={`rich-ui__btn rich-ui__btn--${item.variant}${
                 flash ? " rich-ui__btn--pressed" : ""
               }`}
-              onClick={() => onPress(key)}
+              onClick={() => {
+                if (item.action && item.action !== "press" && onAction) {
+                  onAction(item.action);
+                } else {
+                  onPress(key);
+                }
+              }}
             >
               {item.label}
             </button>
           );
         })}
       </div>
+    </div>
+  );
+}
+
+function initialFormValues(fields) {
+  const values = {};
+  for (const field of fields) {
+    values[field.name] = field.value;
+  }
+  return values;
+}
+
+function FieldControl({ field, value, onChange, formId }) {
+  const id = `ui-field-${formId}-${field.name}`;
+  if (field.control === "textarea") {
+    return (
+      <textarea
+        id={id}
+        className="rich-ui__input rich-ui__textarea"
+        rows={3}
+        placeholder={field.placeholder || ""}
+        value={value ?? ""}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    );
+  }
+  if (field.control === "number") {
+    return (
+      <input
+        id={id}
+        type="number"
+        className="rich-ui__input"
+        placeholder={field.placeholder || ""}
+        min={field.min ?? undefined}
+        max={field.max ?? undefined}
+        step={field.step ?? undefined}
+        value={value ?? ""}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    );
+  }
+  if (field.control === "slider") {
+    const min = field.min ?? 0;
+    const max = field.max ?? 100;
+    const step = field.step ?? 1;
+    const n = Number(value);
+    const current = Number.isFinite(n) ? n : min;
+    return (
+      <div className="rich-ui__slider-row">
+        <input
+          id={id}
+          type="range"
+          className="rich-ui__slider"
+          min={min}
+          max={max}
+          step={step}
+          value={current}
+          onChange={(e) => onChange(Number(e.target.value))}
+        />
+        <span className="rich-ui__slider-val">{current}</span>
+      </div>
+    );
+  }
+  if (field.control === "select") {
+    return (
+      <select
+        id={id}
+        className="rich-ui__input rich-ui__select"
+        value={value ?? ""}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="">Select…</option>
+        {field.options.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  if (field.control === "radio") {
+    return (
+      <div
+        className="rich-ui__options"
+        role="radiogroup"
+        aria-label={field.label}
+      >
+        {field.options.map((opt) => {
+          const selected = value === opt.value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              className={`rich-ui__option${selected ? " rich-ui__option--on" : ""}`}
+              onClick={() => onChange(opt.value)}
+            >
+              <span
+                className={`rich-ui__option-dot${selected ? " rich-ui__option-dot--on" : ""}`}
+                aria-hidden
+              />
+              <span>{opt.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+  if (field.control === "checks") {
+    const selected = Array.isArray(value) ? value : [];
+    return (
+      <div className="rich-ui__options" role="group" aria-label={field.label}>
+        {field.options.map((opt) => {
+          const checked = selected.includes(opt.value);
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="checkbox"
+              aria-checked={checked}
+              className={`rich-ui__option${checked ? " rich-ui__option--on" : ""}`}
+              onClick={() => {
+                if (checked) {
+                  onChange(selected.filter((v) => v !== opt.value));
+                } else {
+                  onChange([...selected, opt.value]);
+                }
+              }}
+            >
+              <span
+                className={`rich-ui__option-box${checked ? " rich-ui__option-box--on" : ""}`}
+                aria-hidden
+              />
+              <span>{opt.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+  return (
+    <input
+      id={id}
+      type="text"
+      className="rich-ui__input"
+      placeholder={field.placeholder || ""}
+      value={value ?? ""}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
+function FormLeaf({ node, pressed, onPress }) {
+  const { sendMessage, isSending } = useChatUiActions();
+  const [values, setValues] = useState(() => initialFormValues(node.fields));
+  const [copied, setCopied] = useState(false);
+
+  const runAction = async (action) => {
+    const payload = formatFormPayload(node.title, node.fields, values);
+    if (action === "copy") {
+      try {
+        await navigator.clipboard.writeText(payload);
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1500);
+      } catch (err) {
+        console.error("Failed to copy form:", err);
+      }
+      return;
+    }
+    if (action === "send") {
+      if (!sendMessage || isSending) return;
+      sendMessage(payload);
+    }
+  };
+
+  return (
+    <div className="rich-ui__form">
+      {node.title ? <div className="rich-ui__leaf-title">{node.title}</div> : null}
+      {node.subtitle ? (
+        <div className="rich-ui__form-subtitle">{node.subtitle}</div>
+      ) : null}
+      <div className="rich-ui__fields">
+        {node.fields.map((field) => (
+          <div key={field.name} className="rich-ui__field">
+            <label
+              className="rich-ui__field-label"
+              htmlFor={
+                ["radio", "checks"].includes(field.control)
+                  ? undefined
+                  : `ui-field-${node.id}-${field.name}`
+              }
+            >
+              {field.label}
+            </label>
+            {field.hint &&
+            field.control !== "text" &&
+            field.control !== "textarea" &&
+            field.control !== "number" ? (
+              <div className="rich-ui__field-hint">{field.hint}</div>
+            ) : null}
+            <FieldControl
+              formId={node.id}
+              field={field}
+              value={values[field.name]}
+              onChange={(next) =>
+                setValues((prev) => ({ ...prev, [field.name]: next }))
+              }
+            />
+          </div>
+        ))}
+      </div>
+      {node.actions.length ? (
+        <div className="rich-ui__buttons rich-ui__form-actions">
+          {node.actions.map((item, index) => {
+            const key = `${node.id}-a-${index}`;
+            const flash = pressed === key || (item.action === "copy" && copied);
+            const busy = item.action === "send" && isSending;
+            return (
+              <button
+                key={key}
+                type="button"
+                disabled={busy || (item.action === "send" && !sendMessage)}
+                className={`rich-ui__btn rich-ui__btn--${item.variant}${
+                  flash ? " rich-ui__btn--pressed" : ""
+                }`}
+                onClick={() => {
+                  if (item.action === "press") {
+                    onPress(key);
+                    return;
+                  }
+                  runAction(item.action);
+                  if (item.action === "copy") onPress(key);
+                }}
+              >
+                {item.action === "copy" && copied ? "Copied" : item.label}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -384,8 +668,12 @@ function NodeView({
       return (
         <ButtonsLeaf node={node} pressed={pressed} onPress={onPress} />
       );
+    case "form":
+      return (
+        <FormLeaf node={node} pressed={pressed} onPress={onPress} />
+      );
     case "text":
-      return <p className="rich-ui__text">{node.text}</p>;
+      return <TextLeaf text={node.text} />;
     case "unsupported":
       return (
         <div className="rich-ui__unsupported">

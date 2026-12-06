@@ -1,3 +1,5 @@
+import { parseFenceJson } from "./parseFenceJson";
+
 function str(value) {
   const text = String(value ?? "").trim();
   return text || null;
@@ -119,10 +121,19 @@ function asToggle(raw) {
   };
 }
 
+function asActionKind(raw) {
+  const value = String(raw || "press")
+    .trim()
+    .toLowerCase();
+  if (value === "send" || value === "submit") return "send";
+  if (value === "copy" || value === "clipboard") return "copy";
+  return "press";
+}
+
 function asButton(raw) {
   if (typeof raw === "string") {
     const label = str(raw);
-    return label ? { label, variant: "default" } : null;
+    return label ? { label, variant: "default", action: "press" } : null;
   }
   if (!raw || typeof raw !== "object") return null;
   const label = str(raw.label ?? raw.name ?? raw.text);
@@ -135,6 +146,75 @@ function asButton(raw) {
     variant: ["primary", "danger", "ghost"].includes(variant)
       ? variant
       : "default",
+    action: asActionKind(raw.action ?? raw.onClick ?? raw.intent),
+  };
+}
+
+function asOption(raw) {
+  if (typeof raw === "string" || typeof raw === "number") {
+    const label = str(raw);
+    return label ? { value: label, label } : null;
+  }
+  if (!raw || typeof raw !== "object") return null;
+  const label = str(raw.label ?? raw.name ?? raw.text ?? raw.value);
+  if (!label) return null;
+  return { value: str(raw.value) || label, label };
+}
+
+function asField(raw, index) {
+  if (!raw || typeof raw !== "object") return null;
+  const control = String(
+    raw.control ?? raw.input ?? raw.field ?? raw.type ?? "text"
+  )
+    .trim()
+    .toLowerCase();
+  const normalized =
+    control === "checkbox" || control === "checkboxes" || control === "multi"
+      ? "checks"
+      : control === "radios" || control === "choice"
+        ? "radio"
+        : control === "range"
+          ? "slider"
+          : control === "input"
+            ? "text"
+            : control;
+  if (
+    !["text", "textarea", "number", "radio", "select", "checks", "slider"].includes(
+      normalized
+    )
+  ) {
+    return null;
+  }
+
+  const label = str(raw.label ?? raw.title ?? raw.name) || `Field ${index + 1}`;
+  const name = str(raw.name ?? raw.id) || `field_${index}`;
+  const options = (Array.isArray(raw.options) ? raw.options : [])
+    .map(asOption)
+    .filter(Boolean);
+
+  let value = raw.value ?? raw.default ?? raw.defaultValue;
+  if (normalized === "checks") {
+    value = Array.isArray(value)
+      ? value.map((v) => str(v)).filter(Boolean)
+      : [];
+  } else if (normalized === "slider" || normalized === "number") {
+    const n = num(value);
+    value = n == null ? (str(value) || "") : n;
+  } else {
+    value = value == null ? "" : str(value) || String(value);
+  }
+
+  return {
+    name,
+    label,
+    control: normalized,
+    options,
+    value,
+    placeholder: str(raw.placeholder ?? raw.hint),
+    hint: str(raw.hint ?? raw.help ?? raw.description),
+    min: num(raw.min),
+    max: num(raw.max),
+    step: num(raw.step),
   };
 }
 
@@ -164,6 +244,7 @@ function isLeafType(type) {
     "text",
     "note",
     "header",
+    "form",
   ].includes(type);
 }
 
@@ -359,6 +440,32 @@ function parseNode(raw, path = "0") {
     return { id, type: "buttons", title: str(raw.title), items };
   }
 
+  if (type === "form") {
+    const fields = (Array.isArray(raw.fields) ? raw.fields : [])
+      .map(asField)
+      .filter(Boolean);
+    const actions = (
+      Array.isArray(raw.actions)
+        ? raw.actions
+        : Array.isArray(raw.buttons)
+          ? raw.buttons
+          : []
+    )
+      .map(asButton)
+      .filter(Boolean);
+    if (!fields.length && !actions.length) {
+      return { id, type: "unsupported", label: "form" };
+    }
+    return {
+      id,
+      type: "form",
+      title: str(raw.title),
+      subtitle: str(raw.subtitle ?? raw.description),
+      fields,
+      actions,
+    };
+  }
+
   if (type === "text" || type === "note") {
     const text = str(raw.text ?? raw.body ?? raw.content ?? raw.value);
     if (!text) return null;
@@ -402,8 +509,29 @@ function parseNode(raw, path = "0") {
   };
 }
 
+export function formatFormPayload(title, fields, values) {
+  const lines = [
+    "Form submission — use these answers; do not re-emit the same form.",
+  ];
+  if (title) lines.push(title);
+  for (const field of fields) {
+    const raw = values[field.name];
+    let display = "";
+    if (field.control === "checks") {
+      const list = Array.isArray(raw) ? raw : [];
+      display = list.length ? list.join(", ") : "—";
+    } else if (raw == null || raw === "") {
+      display = "—";
+    } else {
+      display = String(raw);
+    }
+    lines.push(`- ${field.label}: ${display}`);
+  }
+  return lines.join("\n");
+}
+
 export function parseUiTree(source) {
-  const data = JSON.parse(source);
+  const data = parseFenceJson(source);
   const root = parseNode(data, "root");
   if (!root) throw new Error("UI tree is empty");
   return root;

@@ -1,3 +1,11 @@
+import {
+  anthropicChatCompletion,
+  anthropicChatCompletionStream,
+  anthropicTextFromContent,
+  anthropicToolCallsToOpenAi,
+  consumeAnthropicSseAsOpenAi,
+  toAnthropicTools,
+} from "./anthropic.js";
 import { resolveModelGrant } from "./credentials.js";
 import { injectDateTimeIntoMessages } from "./datetime.js";
 import {
@@ -6,10 +14,17 @@ import {
   groqChatCompletionStream,
   headerMap,
 } from "./groq.js";
-import { GROQ_PROVIDER, modelSupportsTools } from "./models/groqCatalog.js";
 import { countrycodesFromAcceptLanguage } from "./locale.js";
+import { ANTHROPIC_PROVIDER } from "./models/anthropicCatalog.js";
+import { GROQ_PROVIDER, modelSupportsTools } from "./models/groqCatalog.js";
 import { TOOL_DEFINITIONS, executeToolCall } from "./tools/index.js";
-import { getUsageSnapshot, recordFromGroqUsage } from "./usage.js";
+import { formatCzk, formatUsd } from "./pricing.js";
+import { clampMaxTokens } from "./requestGuard.js";
+import {
+  getUsageSnapshot,
+  recordFromAnthropicUsage,
+  recordFromGroqUsage,
+} from "./usage.js";
 
 const MAX_TOOL_ROUNDS = 4;
 const MAX_TOOL_RESULT_CHARS = 3_500;
@@ -83,7 +98,20 @@ function flattenMessagesForFinalAnswer(messages, trace = []) {
   return base;
 }
 
-async function runToolRounds(
+function withTurnCost(appUsage, turnCostUsd) {
+  if (!appUsage) return null;
+  return {
+    ...appUsage,
+    lastRequestCostUsd: turnCostUsd,
+    lastRequestCost: {
+      costUsd: turnCostUsd,
+      costLabel: formatUsd(turnCostUsd),
+      costCzkLabel: formatCzk(turnCostUsd),
+    },
+  };
+}
+
+async function runGroqToolRounds(
   messages,
   { signal, enableTools, modelId, onProgress, defaultCountrycodes = null }
 ) {
@@ -91,6 +119,7 @@ async function runToolRounds(
   let lastUsage = null;
   let lastHeaders = null;
   let appUsage = null;
+  let turnCostUsd = 0;
   const trace = [];
 
   if (!enableTools) {
@@ -100,6 +129,7 @@ async function runToolRounds(
       usage: null,
       headers: null,
       appUsage: null,
+      turnCostUsd: 0,
       doneContent: null,
     };
   }
@@ -119,6 +149,7 @@ async function runToolRounds(
     lastUsage = data.usage || lastUsage;
     lastHeaders = headers;
     appUsage = await recordFromGroqUsage(data.usage || {}, headers, modelId);
+    turnCostUsd += Number(appUsage?.lastRequestCostUsd) || 0;
 
     const message = data.choices?.[0]?.message;
     if (!message) break;
@@ -131,7 +162,8 @@ async function runToolRounds(
         trace,
         usage: lastUsage,
         headers: lastHeaders,
-        appUsage,
+        appUsage: withTurnCost(appUsage, turnCostUsd),
+        turnCostUsd,
         doneContent: content,
       };
     }
@@ -163,7 +195,95 @@ async function runToolRounds(
     trace,
     usage: lastUsage,
     headers: lastHeaders,
-    appUsage,
+    appUsage: withTurnCost(appUsage, turnCostUsd),
+    turnCostUsd,
+    doneContent: null,
+  };
+}
+
+async function runAnthropicToolRounds(
+  messages,
+  { signal, enableTools, modelId, onProgress, defaultCountrycodes = null }
+) {
+  let working = [...messages];
+  let lastUsage = null;
+  let lastHeaders = null;
+  let appUsage = null;
+  let turnCostUsd = 0;
+  const trace = [];
+
+  if (!enableTools) {
+    return {
+      messages: working,
+      trace,
+      usage: null,
+      headers: null,
+      appUsage: null,
+      turnCostUsd: 0,
+      doneContent: null,
+    };
+  }
+
+  const tools = toAnthropicTools(TOOL_DEFINITIONS);
+
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+    onProgress?.({ type: "status", status: "tools", round: round + 1 });
+    const { data, headers } = await anthropicChatCompletion(
+      {
+        model: modelId,
+        messages: working,
+        tools,
+      },
+      { signal }
+    );
+
+    lastUsage = data.usage || lastUsage;
+    lastHeaders = headers;
+    appUsage = await recordFromAnthropicUsage(data.usage || {}, headers, modelId);
+    turnCostUsd += Number(appUsage?.lastRequestCostUsd) || 0;
+
+    const toolCalls = anthropicToolCallsToOpenAi(data.content);
+    if (!toolCalls.length) {
+      return {
+        messages: working,
+        trace,
+        usage: lastUsage,
+        headers: lastHeaders,
+        appUsage: withTurnCost(appUsage, turnCostUsd),
+        turnCostUsd,
+        doneContent: anthropicTextFromContent(data.content),
+      };
+    }
+
+    working.push({
+      role: "assistant",
+      content: anthropicTextFromContent(data.content) || null,
+      tool_calls: toolCalls,
+    });
+
+    for (const call of toolCalls) {
+      const result = await executeToolCall(call, { defaultCountrycodes });
+      const content = compactToolResult(result);
+      trace.push({
+        name: call.function?.name,
+        arguments: call.function?.arguments,
+        result,
+      });
+      working.push({
+        role: "tool",
+        tool_call_id: call.id,
+        content,
+      });
+    }
+  }
+
+  return {
+    messages: working,
+    trace,
+    usage: lastUsage,
+    headers: lastHeaders,
+    appUsage: withTurnCost(appUsage, turnCostUsd),
+    turnCostUsd,
     doneContent: null,
   };
 }
@@ -213,6 +333,16 @@ async function consumeGroqSseAndForward(response, controller, encoder) {
   return usagePayload;
 }
 
+function emitDoneContent(controller, encoder, text) {
+  const chunkSize = 48;
+  for (let i = 0; i < text.length; i += chunkSize) {
+    const delta = text.slice(i, i + chunkSize);
+    sseWrite(controller, encoder, {
+      choices: [{ delta: { content: delta } }],
+    });
+  }
+}
+
 export async function handleChatCompletions(c) {
   const body = await c.req.json().catch(() => ({}));
   const incoming = Array.isArray(body.messages) ? body.messages : [];
@@ -237,7 +367,10 @@ export async function handleChatCompletions(c) {
     );
   }
 
-  if (grant.provider !== GROQ_PROVIDER) {
+  if (
+    grant.provider !== GROQ_PROVIDER &&
+    grant.provider !== ANTHROPIC_PROVIDER
+  ) {
     return c.json(
       { error: { message: `Unsupported provider: ${grant.provider}` } },
       400
@@ -245,11 +378,13 @@ export async function handleChatCompletions(c) {
   }
 
   const modelId = grant.modelId;
+  const isAnthropic = grant.provider === ANTHROPIC_PROVIDER;
   const enableTools =
     body.enable_tools !== false &&
     body.stream === true &&
     modelSupportsTools(modelId);
   const wantStream = Boolean(body.stream);
+  const maxTokens = clampMaxTokens(body.max_tokens);
   const messages = injectDateTimeIntoMessages(incoming);
   const signal = c.req.raw.signal;
   const defaultCountrycodes = countrycodesFromAcceptLanguage(
@@ -258,10 +393,46 @@ export async function handleChatCompletions(c) {
 
   try {
     if (!wantStream) {
+      if (isAnthropic) {
+        const { data, headers } = await anthropicChatCompletion(
+          {
+            model: modelId,
+            messages,
+            max_tokens: maxTokens,
+          },
+          { signal }
+        );
+        const appUsage = await recordFromAnthropicUsage(
+          data.usage || {},
+          headers,
+          modelId
+        );
+        return c.json({
+          id: data.id,
+          model: data.model || modelId,
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: anthropicTextFromContent(data.content),
+              },
+            },
+          ],
+          usage: {
+            prompt_tokens: Number(data.usage?.input_tokens) || 0,
+            completion_tokens: Number(data.usage?.output_tokens) || 0,
+            total_tokens:
+              (Number(data.usage?.input_tokens) || 0) +
+              (Number(data.usage?.output_tokens) || 0),
+          },
+          app_usage: appUsage,
+        });
+      }
+
       const { data, headers } = await groqChatCompletion(
         {
           messages,
-          max_tokens: body.max_tokens,
+          max_tokens: maxTokens,
           temperature: body.temperature,
         },
         { signal, model: modelId }
@@ -291,13 +462,21 @@ export async function handleChatCompletions(c) {
       async start(controller) {
         try {
           sseWrite(controller, encoder, { type: "status", status: "start" });
-          const toolPass = await runToolRounds(messages, {
-            signal,
-            enableTools,
-            modelId,
-            defaultCountrycodes,
-            onProgress: (event) => sseWrite(controller, encoder, event),
-          });
+          const toolPass = isAnthropic
+            ? await runAnthropicToolRounds(messages, {
+                signal,
+                enableTools,
+                modelId,
+                defaultCountrycodes,
+                onProgress: (event) => sseWrite(controller, encoder, event),
+              })
+            : await runGroqToolRounds(messages, {
+                signal,
+                enableTools,
+                modelId,
+                defaultCountrycodes,
+                onProgress: (event) => sseWrite(controller, encoder, event),
+              });
 
           if (toolPass.trace.length) {
             sseWrite(controller, encoder, {
@@ -307,14 +486,7 @@ export async function handleChatCompletions(c) {
           }
 
           if (typeof toolPass.doneContent === "string") {
-            const chunkSize = 48;
-            const text = toolPass.doneContent;
-            for (let i = 0; i < text.length; i += chunkSize) {
-              const delta = text.slice(i, i + chunkSize);
-              sseWrite(controller, encoder, {
-                choices: [{ delta: { content: delta } }],
-              });
-            }
+            emitDoneContent(controller, encoder, toolPass.doneContent);
             if (toolPass.usage) {
               sseWrite(controller, encoder, { usage: toolPass.usage });
             }
@@ -334,29 +506,62 @@ export async function handleChatCompletions(c) {
             toolPass.messages,
             toolPass.trace
           );
-          const response = await groqChatCompletionStream(
-            {
-              messages: finalMessages,
-              temperature: body.temperature,
-              max_tokens: body.max_tokens,
-            },
-            { signal, model: modelId }
-          );
 
-          const usagePayload = await consumeGroqSseAndForward(
-            response,
-            controller,
-            encoder
-          );
-          const appUsage = await recordFromGroqUsage(
-            usagePayload || {},
-            response.headers,
-            modelId
-          );
-          sseWrite(controller, encoder, {
-            type: "app_usage",
-            usage: appUsage,
-          });
+          if (isAnthropic) {
+            const response = await anthropicChatCompletionStream(
+              {
+                model: modelId,
+                messages: finalMessages,
+                max_tokens: maxTokens,
+              },
+              { signal }
+            );
+            const usagePayload = await consumeAnthropicSseAsOpenAi(
+              response,
+              controller,
+              encoder
+            );
+            const appUsage = await recordFromAnthropicUsage(
+              usagePayload || {},
+              response.headers,
+              modelId
+            );
+            const turnCostUsd =
+              (Number(toolPass.turnCostUsd) || 0) +
+              (Number(appUsage.lastRequestCostUsd) || 0);
+            sseWrite(controller, encoder, {
+              type: "app_usage",
+              usage: withTurnCost(appUsage, turnCostUsd),
+            });
+          } else {
+            const response = await groqChatCompletionStream(
+              {
+                messages: finalMessages,
+                temperature: body.temperature,
+                max_tokens: maxTokens,
+              },
+              { signal, model: modelId }
+            );
+
+            const usagePayload = await consumeGroqSseAndForward(
+              response,
+              controller,
+              encoder
+            );
+            const appUsage = await recordFromGroqUsage(
+              usagePayload || {},
+              response.headers,
+              modelId
+            );
+            const turnCostUsd =
+              (Number(toolPass.turnCostUsd) || 0) +
+              (Number(appUsage.lastRequestCostUsd) || 0);
+            sseWrite(controller, encoder, {
+              type: "app_usage",
+              usage: withTurnCost(appUsage, turnCostUsd),
+            });
+          }
+
           controller.enqueue(encoder.encode("data: [DONE]\n\n"));
           controller.close();
         } catch (error) {

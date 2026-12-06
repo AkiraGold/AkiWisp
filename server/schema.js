@@ -69,6 +69,9 @@ export const usageDaily = pgTable(
       .references(() => quotaBuckets.id, { onDelete: "cascade" }),
     day: text("day").notNull(),
     tokens: integer("tokens").notNull().default(0),
+    promptTokens: integer("prompt_tokens").notNull().default(0),
+    completionTokens: integer("completion_tokens").notNull().default(0),
+    costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
     requests: integer("requests").notNull().default(0),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .defaultNow()

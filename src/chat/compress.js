@@ -2,7 +2,7 @@ import { CONTEXT_LIMITS } from "./constants";
 
 export function estimateTokens(text) {
   if (!text) return 0;
-  return Math.ceil(String(text).length / 4);
+  return Math.ceil(String(text).length / 3.5);
 }
 
 export function estimateMessagesTokens(messages = []) {

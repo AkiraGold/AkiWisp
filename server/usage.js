@@ -1,11 +1,25 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 import { resolveModelGrant } from "./credentials.js";
 import { db } from "./db.js";
 import { getDefaultGroqModelId } from "./models/groqCatalog.js";
+import {
+  estimateAnthropicCostUsd,
+  estimateCostUsd,
+  formatCzk,
+  formatUsd,
+  getModelPricing,
+  microsToUsd,
+  parseAnthropicUsageTokens,
+  usdToMicros,
+} from "./pricing.js";
 import { quotaBuckets, usageDaily } from "./schema.js";
 
 export function utcDayKey(date = new Date()) {
   return date.toISOString().slice(0, 10);
+}
+
+function utcMonthPrefix(date = new Date()) {
+  return date.toISOString().slice(0, 7);
 }
 
 function headerMap(headers) {
@@ -51,6 +65,9 @@ async function loadOrResetBucketDay(bucketId, day) {
     bucketId,
     day,
     tokens: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    costMicros: 0,
     requests: 0,
     updatedAt: new Date(),
   };
@@ -58,8 +75,34 @@ async function loadOrResetBucketDay(bucketId, day) {
   return row;
 }
 
+async function monthCostMicros(bucketId, day = utcDayKey()) {
+  const prefix = utcMonthPrefix(new Date(`${day}T00:00:00.000Z`));
+  const rows = await db
+    .select({
+      total: sql`coalesce(sum(${usageDaily.costMicros}), 0)`.mapWith(Number),
+    })
+    .from(usageDaily)
+    .where(
+      and(eq(usageDaily.bucketId, bucketId), gte(usageDaily.day, `${prefix}-01`))
+    );
+  return Number(rows[0]?.total) || 0;
+}
+
+function costFields(usd) {
+  return {
+    costUsd: usd,
+    costLabel: formatUsd(usd),
+    costCzkLabel: formatCzk(usd),
+  };
+}
+
 function buildUsageSnapshot(row, bucket, headers = null, extras = {}) {
   const rateLimit = parseRateLimit(headers);
+  const pricing = getModelPricing(extras.modelId);
+  const lastCostUsd = Number(extras.lastRequestCostUsd) || 0;
+  const dailyCostUsd = microsToUsd(row.costMicros);
+  const monthCostUsd = microsToUsd(extras.monthCostMicros ?? row.costMicros);
+
   return {
     modelId: extras.modelId || null,
     bucketId: row.bucketId || bucket?.id || null,
@@ -68,6 +111,8 @@ function buildUsageSnapshot(row, bucket, headers = null, extras = {}) {
     promptTokens: extras.promptTokens ?? 0,
     completionTokens: extras.completionTokens ?? 0,
     dailyTokens: Number(row.tokens) || 0,
+    dailyPromptTokens: Number(row.promptTokens) || 0,
+    dailyCompletionTokens: Number(row.completionTokens) || 0,
     dailyTokenLimit: bucket?.tpd ?? 200_000,
     dailyRequests: Number(row.requests) || 0,
     dailyRequestLimit: rateLimit.limitRequests ?? bucket?.rpd ?? 1_000,
@@ -76,6 +121,17 @@ function buildUsageSnapshot(row, bucket, headers = null, extras = {}) {
     remainingTokensPerMinute: rateLimit.remainingTokensPerMinute,
     resetRequests: rateLimit.resetRequests,
     resetTokens: rateLimit.resetTokens,
+    priced: pricing.priced,
+    pricing: {
+      inputUsdPerMTok: pricing.inputUsdPerMTok,
+      outputUsdPerMTok: pricing.outputUsdPerMTok,
+    },
+    lastRequestCostUsd: lastCostUsd,
+    dailyCostUsd,
+    monthCostUsd,
+    lastRequestCost: costFields(lastCostUsd),
+    dailyCost: costFields(dailyCostUsd),
+    monthCost: costFields(monthCostUsd),
   };
 }
 
@@ -93,14 +149,26 @@ export async function getUsageSnapshot(modelId = null, headers = null) {
       tpd: grant.tpd,
       tpm: grant.tpm,
     };
-    const row = await loadOrResetBucketDay(grant.bucketId, utcDayKey());
-    return buildUsageSnapshot(row, bucket, headers, { modelId: grant.modelId });
+    const day = utcDayKey();
+    const row = await loadOrResetBucketDay(grant.bucketId, day);
+    const monthMicros = await monthCostMicros(grant.bucketId, day);
+    return buildUsageSnapshot(row, bucket, headers, {
+      modelId: grant.modelId,
+      monthCostMicros: monthMicros,
+    });
   } catch {
     return buildUsageSnapshot(
-      { day: utcDayKey(), tokens: 0, requests: 0 },
+      {
+        day: utcDayKey(),
+        tokens: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        costMicros: 0,
+        requests: 0,
+      },
       { tpd: 200_000, rpd: 1_000, tpm: 8_000 },
       headers,
-      { modelId: modelId || getDefaultGroqModelId() }
+      { modelId: modelId || getDefaultGroqModelId(), monthCostMicros: 0 }
     );
   }
 }
@@ -108,16 +176,28 @@ export async function getUsageSnapshot(modelId = null, headers = null) {
 export async function recordApiUsage({
   modelId,
   tokens = 0,
+  promptTokens = 0,
+  completionTokens = 0,
+  costUsd = null,
   requests = 1,
   headers = null,
 } = {}) {
   const grant = await resolveModelGrant(modelId);
   const day = utcDayKey();
   const current = await loadOrResetBucketDay(grant.bucketId, day);
+  const resolvedCostUsd =
+    costUsd == null
+      ? estimateCostUsd(modelId, promptTokens, completionTokens)
+      : Number(costUsd) || 0;
+  const costMicros = usdToMicros(resolvedCostUsd);
   const next = {
     bucketId: grant.bucketId,
     day,
     tokens: Number(current.tokens) + (Number(tokens) || 0),
+    promptTokens: Number(current.promptTokens || 0) + (Number(promptTokens) || 0),
+    completionTokens:
+      Number(current.completionTokens || 0) + (Number(completionTokens) || 0),
+    costMicros: Number(current.costMicros || 0) + costMicros,
     requests: Number(current.requests) + (Number(requests) || 0),
     updatedAt: new Date(),
   };
@@ -134,9 +214,14 @@ export async function recordApiUsage({
     tpd: grant.tpd,
     tpm: grant.tpm,
   };
+  const monthMicros = await monthCostMicros(grant.bucketId, day);
   return buildUsageSnapshot(next, bucket, headers, {
     modelId: grant.modelId,
     lastRequestTokens: Number(tokens) || 0,
+    promptTokens: Number(promptTokens) || 0,
+    completionTokens: Number(completionTokens) || 0,
+    lastRequestCostUsd: resolvedCostUsd,
+    monthCostMicros: monthMicros,
   });
 }
 
@@ -145,17 +230,33 @@ export async function recordFromGroqUsage(
   headers = null,
   modelId = null
 ) {
-  const totalTokens = Number(usage.total_tokens) || 0;
-  const snapshot = await recordApiUsage({
+  const promptTokens = Number(usage.prompt_tokens) || 0;
+  const completionTokens = Number(usage.completion_tokens) || 0;
+  const totalTokens =
+    Number(usage.total_tokens) || promptTokens + completionTokens;
+  return recordApiUsage({
     modelId,
     tokens: totalTokens,
+    promptTokens,
+    completionTokens,
     requests: 1,
     headers,
   });
-  return {
-    ...snapshot,
-    lastRequestTokens: totalTokens,
-    promptTokens: Number(usage.prompt_tokens) || 0,
-    completionTokens: Number(usage.completion_tokens) || 0,
-  };
+}
+
+export async function recordFromAnthropicUsage(
+  usage = {},
+  headers = null,
+  modelId = null
+) {
+  const parsed = parseAnthropicUsageTokens(usage);
+  return recordApiUsage({
+    modelId,
+    tokens: parsed.totalTokens,
+    promptTokens: parsed.promptTokens,
+    completionTokens: parsed.outputTokens,
+    costUsd: estimateAnthropicCostUsd(modelId, usage),
+    requests: 1,
+    headers,
+  });
 }

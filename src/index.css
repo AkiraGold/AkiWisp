@@ -1408,8 +1408,52 @@
 .markdown-body .rich-ui__text,
 .markdown-body .rich-ui__footnote,
 .markdown-body .rich-ui__unsupported {
-  font-size: 0.74rem;
+  font-size: 0.84rem;
   color: var(--muted-foreground);
+  line-height: 1.45;
+}
+
+.markdown-body .rich-ui__text > :first-child {
+  margin-top: 0;
+}
+
+.markdown-body .rich-ui__text > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body .rich-ui__text p,
+.markdown-body .rich-ui__text ul,
+.markdown-body .rich-ui__text ol {
+  margin: 0.35rem 0;
+}
+
+.markdown-body .rich-ui__text ul,
+.markdown-body .rich-ui__text ol {
+  padding-left: 1.2rem;
+}
+
+.markdown-body .rich-ui__text li {
+  margin: 0.2rem 0;
+}
+
+.markdown-body .rich-ui__text strong {
+  color: var(--foreground);
+  font-weight: 650;
+}
+
+.markdown-body .rich-ui__text-code {
+  font-size: 0.8em;
+  padding: 0.05rem 0.25rem;
+  border-radius: 0.25rem;
+  background: color-mix(in oklab, var(--muted) 70%, transparent);
+}
+
+.markdown-body .rich-ui__text-pre {
+  overflow-x: auto;
+  margin: 0.4rem 0;
+  padding: 0.5rem 0.6rem;
+  border-radius: 0.45rem;
+  background: color-mix(in oklab, var(--muted) 70%, transparent);
 }
 
 .markdown-body .rich-ui__footnote {
@@ -1425,6 +1469,142 @@
   border-top: 1px solid var(--border);
   font-size: 0.72rem;
   color: var(--muted-foreground);
+}
+
+.markdown-body .rich-ui__form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.markdown-body .rich-ui__form-subtitle {
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+  margin-top: -0.25rem;
+}
+
+.markdown-body .rich-ui__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.markdown-body .rich-ui__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.markdown-body .rich-ui__field-label {
+  font-weight: 650;
+  font-size: 0.84rem;
+}
+
+.markdown-body .rich-ui__field-hint {
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
+
+.markdown-body .rich-ui__input,
+.markdown-body .rich-ui__select,
+.markdown-body .rich-ui__textarea {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: color-mix(in oklab, var(--background) 92%, transparent);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.84rem;
+  padding: 0.45rem 0.6rem;
+}
+
+.markdown-body .rich-ui__textarea {
+  resize: vertical;
+  min-height: 4.5rem;
+}
+
+.markdown-body .rich-ui__options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.markdown-body .rich-ui__option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 0.84rem;
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  background: color-mix(in oklab, var(--background) 92%, transparent);
+  cursor: pointer;
+}
+
+.markdown-body .rich-ui__option--on {
+  border-color: color-mix(in oklab, var(--foreground) 35%, var(--border));
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+
+.markdown-body .rich-ui__option-dot,
+.markdown-body .rich-ui__option-box {
+  flex: 0 0 auto;
+  width: 0.95rem;
+  height: 0.95rem;
+  margin-top: 0.12rem;
+  border: 1.5px solid color-mix(in oklab, var(--foreground) 35%, var(--border));
+  background: transparent;
+}
+
+.markdown-body .rich-ui__option-dot {
+  border-radius: 999px;
+}
+
+.markdown-body .rich-ui__option-box {
+  border-radius: 0.2rem;
+}
+
+.markdown-body .rich-ui__option-dot--on {
+  border-color: var(--foreground);
+  box-shadow: inset 0 0 0 0.22rem var(--foreground);
+}
+
+.markdown-body .rich-ui__option-box--on {
+  border-color: var(--foreground);
+  background: var(--foreground);
+}
+
+.markdown-body .rich-ui__slider-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.markdown-body .rich-ui__slider {
+  flex: 1;
+  min-width: 0;
+}
+
+.markdown-body .rich-ui__slider-val {
+  flex: 0 0 auto;
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  min-width: 2rem;
+  text-align: right;
+}
+
+.markdown-body .rich-ui__form-actions {
+  margin-top: 0.15rem;
+}
+
+.markdown-body .rich-ui__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .typing-dots span {

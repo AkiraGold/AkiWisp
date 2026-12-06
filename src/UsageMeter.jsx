@@ -1,3 +1,7 @@
+import React, { useEffect, useId, useRef, useState } from "react";
+
+const HOT_PCT = 90;
+
 function formatCount(value) {
   if (value == null || Number.isNaN(value)) return "—";
   return new Intl.NumberFormat("en", {
@@ -6,70 +10,226 @@ function formatCount(value) {
   }).format(value);
 }
 
-function Meter({ label, used, max, hint }) {
-  const safeMax = max > 0 ? max : 1;
-  const safeUsed = Math.max(0, used ?? 0);
-  const pct = Math.min(100, Math.round((safeUsed / safeMax) * 100));
-  const hot = pct >= 90;
+function quota(used, max) {
+  const safeUsed = Math.max(0, Number(used) || 0);
+  const safeMax = Number(max) > 0 ? Number(max) : null;
+  const pct = safeMax ? Math.min(100, Math.round((safeUsed / safeMax) * 100)) : 0;
+  return {
+    used: safeUsed,
+    max: safeMax,
+    left: safeMax ? Math.max(0, safeMax - safeUsed) : null,
+    pct,
+    hot: pct >= HOT_PCT,
+  };
+}
 
+function Chevron({ open }) {
   return (
-    <div className="min-w-[7.5rem]" title={hint}>
-      <div className="flex justify-between gap-2 text-[11px] text-muted-foreground mb-0.5">
-        <span>{label}</span>
-        <span className={hot ? "text-destructive font-medium" : ""}>
-          {formatCount(safeUsed)} / {formatCount(max)}
+    <svg
+      viewBox="0 0 12 12"
+      aria-hidden="true"
+      className={`size-3 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none ${
+        open ? "rotate-180" : ""
+      }`}
+    >
+      <path
+        d="M3 4.5 6 7.5 9 4.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function CostRow({ label, cost, note }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">
+        {label}
+        {note ? <span className="block text-[11px] opacity-80">{note}</span> : null}
+      </dt>
+      <dd className="text-right font-medium tabular-nums text-foreground">
+        {cost?.costLabel || "$0"}
+      </dd>
+      <dd className="text-right tabular-nums text-muted-foreground">
+        {cost?.costCzkLabel || "0 Kč"}
+      </dd>
+    </>
+  );
+}
+
+function QuotaRow({ label, q, note }) {
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-muted-foreground">{label}</span>
+        <span
+          className={`tabular-nums ${q.hot ? "font-medium text-destructive" : "text-foreground"}`}
+        >
+          {formatCount(q.used)}
+          <span className="text-muted-foreground"> of {formatCount(q.max)}</span>
         </span>
       </div>
-      <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+      <div className="mt-1 h-0.5 bg-muted">
         <div
-          className={`h-full rounded-full transition-[width] ${
-            hot ? "bg-destructive" : "bg-primary"
-          }`}
-          style={{ width: `${pct}%` }}
+          className={`h-full ${q.hot ? "bg-destructive" : "bg-foreground/60"}`}
+          style={{ width: `${q.pct}%` }}
         />
       </div>
+      {note ? <div className="mt-0.5 text-[11px] text-muted-foreground">{note}</div> : null}
     </div>
   );
 }
 
 export default function UsageMeter({ usage }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef(null);
+  const buttonRef = useRef(null);
+  const panelId = useId();
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointer = (event) => {
+      if (!rootRef.current?.contains(event.target)) setOpen(false);
+    };
+    const onKey = (event) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
   if (!usage) return null;
 
-  const tpmUsed =
+  const requests = quota(usage.dailyRequests, usage.dailyRequestLimit);
+  const tokens = quota(usage.dailyTokens, usage.dailyTokenLimit);
+  const tpm =
     usage.remainingTokensPerMinute != null && usage.tokensPerMinuteLimit != null
-      ? usage.tokensPerMinuteLimit - usage.remainingTokensPerMinute
+      ? quota(
+          usage.tokensPerMinuteLimit - usage.remainingTokensPerMinute,
+          usage.tokensPerMinuteLimit
+        )
       : null;
 
+  const hottest = [
+    { name: "requests", q: requests },
+    { name: "tokens", q: tokens },
+    { name: "tokens/min", q: tpm },
+  ]
+    .filter((entry) => entry.q?.hot)
+    .sort((a, b) => b.q.pct - a.q.pct)[0];
+
+  const lastTokensNote = usage.lastRequestTokens
+    ? `${formatCount(usage.promptTokens)} in, ${formatCount(usage.completionTokens)} out`
+    : null;
+
   return (
-    <div className="flex flex-wrap items-end gap-4">
-      <Meter
-        label="Requests / day"
-        used={usage.dailyRequests}
-        max={usage.dailyRequestLimit}
-        hint={
-          usage.resetRequests
-            ? `${usage.modelId || "Selected model"} · Groq window resets in ${usage.resetRequests}`
-            : `${usage.modelId || "Selected model"} · requests this UTC day`
-        }
-      />
-      <Meter
-        label="Tokens / day"
-        used={usage.dailyTokens}
-        max={usage.dailyTokenLimit}
-        hint={`${usage.modelId || "Selected model"} · tokens this UTC day`}
-      />
-      {tpmUsed != null && (
-        <Meter
-          label="Tokens / min"
-          used={tpmUsed}
-          max={usage.tokensPerMinuteLimit}
-          hint={
-            usage.resetTokens
-              ? `Window resets in ${usage.resetTokens}`
-              : "Live from Groq rate-limit headers (TPM)"
-          }
-        />
-      )}
+    <div ref={rootRef} className="relative min-w-0">
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((value) => !value)}
+        title="Usage details"
+        className="-mr-2 flex min-w-0 items-baseline gap-x-3 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        {usage.priced ? (
+          <>
+            <span className="whitespace-nowrap">
+              <span className="text-sm font-semibold tabular-nums text-foreground">
+                {usage.dailyCost?.costLabel || "$0"}
+              </span>{" "}
+              today
+            </span>
+            <span className="hidden whitespace-nowrap tabular-nums md:inline">
+              {usage.monthCost?.costLabel || "$0"} this month
+            </span>
+            <span className="hidden whitespace-nowrap tabular-nums lg:inline">
+              last {usage.lastRequestCost?.costLabel || "$0"}
+            </span>
+            {hottest ? (
+              <span className="whitespace-nowrap font-medium text-destructive">
+                {hottest.q.pct}% of {hottest.name}
+              </span>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <span className="whitespace-nowrap">
+              <span
+                className={`text-sm font-semibold tabular-nums ${
+                  requests.hot ? "text-destructive" : "text-foreground"
+                }`}
+              >
+                {formatCount(requests.left)}
+              </span>{" "}
+              requests left
+            </span>
+            <span
+              className={`hidden whitespace-nowrap tabular-nums sm:inline ${
+                tokens.hot ? "font-medium text-destructive" : ""
+              }`}
+            >
+              {formatCount(tokens.left)} tokens left
+            </span>
+          </>
+        )}
+        <span className="self-center">
+          <Chevron open={open} />
+        </span>
+      </button>
+
+      {open ? (
+        <div
+          id={panelId}
+          role="region"
+          aria-label="Usage details"
+          className="absolute right-0 top-full z-50 mt-2 w-[min(19rem,calc(100vw-2rem))] rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-lg"
+        >
+          {usage.priced ? (
+            <dl className="grid grid-cols-[1fr_auto_auto] items-baseline gap-x-3 gap-y-1.5">
+              <CostRow label="Today" cost={usage.dailyCost} />
+              <CostRow label="This month" cost={usage.monthCost} />
+              <CostRow label="Last reply" cost={usage.lastRequestCost} note={lastTokensNote} />
+            </dl>
+          ) : null}
+
+          <div className={`space-y-2.5 ${usage.priced ? "mt-3 border-t pt-3" : ""}`}>
+            <QuotaRow label="Requests today" q={requests} />
+            <QuotaRow label="Tokens today" q={tokens} />
+            {tpm ? (
+              <QuotaRow
+                label="Tokens per minute"
+                q={tpm}
+                note={usage.resetTokens ? `Resets in ${usage.resetTokens}` : null}
+              />
+            ) : null}
+            {!usage.priced && lastTokensNote ? (
+              <p className="text-muted-foreground">Last reply: {lastTokensNote}</p>
+            ) : null}
+          </div>
+
+          <p className="mt-3 text-[11px] leading-snug text-muted-foreground">
+            {usage.modelId || "Selected model"}.{" "}
+            {usage.priced
+              ? "Estimated from list price + cache rates, Kč at 23 per dollar. "
+              : ""}
+            Days count in UTC
+            {usage.resetRequests ? `; request window resets in ${usage.resetRequests}` : ""}.
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }

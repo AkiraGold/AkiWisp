@@ -50,6 +50,9 @@ export function getErrorMessage(error) {
     const wait = Math.ceil(Number(rate[1]));
     return `Groq TPM rate limit hit. Wait ~${wait}s, then retry — or switch to a lighter model / shorter prompt.`;
   }
+  if (/input tokens per minute|request too large for model/i.test(message)) {
+    return "This prompt needs more input tokens than the free-tier ITPM cap allows. For rich ```ui threads, upgrade Groq to Developer (~250k TPM) — truncating history isn't worth it.";
+  }
   if (/rate limit reached/i.test(message)) {
     return "Groq rate limit hit. Wait a few seconds and retry, or switch models.";
   }

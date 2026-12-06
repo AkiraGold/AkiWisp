@@ -2,6 +2,11 @@ import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "./db.js";
 import {
+  ANTHROPIC_MODELS,
+  ANTHROPIC_PROVIDER,
+  getAnthropicModel,
+} from "./models/anthropicCatalog.js";
+import {
   GROQ_MODELS,
   GROQ_PROVIDER,
   getDefaultGroqModelId,
@@ -16,7 +21,7 @@ import {
 import { LOCAL_USER_ID } from "./user.js";
 
 export function requireGroqKey() {
-  const key = process.env.GROQ_API_KEY || process.env.VITE_GROQ_API_KEY;
+  const key = process.env.GROQ_API_KEY;
   if (!key) {
     throw new Error(
       "Missing GROQ_API_KEY. Add it to .env and restart the API server."
@@ -25,12 +30,26 @@ export function requireGroqKey() {
   return key;
 }
 
+export function requireAnthropicKey() {
+  const key = String(process.env.ANTHROPIC_API_KEY || "").trim();
+  if (!key) {
+    throw new Error(
+      "Missing ANTHROPIC_API_KEY. Add it to .env and restart the API server."
+    );
+  }
+  return key;
+}
+
+export function hasAnthropicKey() {
+  return Boolean(String(process.env.ANTHROPIC_API_KEY || "").trim());
+}
+
 export function apiKeyFingerprint(rawKey = requireGroqKey()) {
   return createHash("sha256").update(String(rawKey)).digest("hex").slice(0, 24);
 }
 
-function credentialIdForFingerprint(fingerprint) {
-  return `cred-groq-${fingerprint}`;
+function credentialIdForProvider(provider, fingerprint) {
+  return `cred-${provider}-${fingerprint}`;
 }
 
 function bucketIdForModel(fingerprint, modelId) {
@@ -43,9 +62,14 @@ function grantIdForModel(fingerprint, modelId) {
   return `grant-${fingerprint}-${safe}`;
 }
 
-export async function ensureGroqCredentialAndGrants() {
-  const fingerprint = apiKeyFingerprint();
-  const credentialId = credentialIdForFingerprint(fingerprint);
+async function ensureProviderCredentialAndGrants({
+  provider,
+  label,
+  rawKey,
+  models,
+}) {
+  const fingerprint = apiKeyFingerprint(rawKey);
+  const credentialId = credentialIdForProvider(provider, fingerprint);
 
   const existingCred = await db
     .select()
@@ -57,20 +81,20 @@ export async function ensureGroqCredentialAndGrants() {
     await db.insert(credentials).values({
       id: credentialId,
       userId: LOCAL_USER_ID,
-      provider: GROQ_PROVIDER,
-      label: "Groq (env)",
+      provider,
+      label,
       keyFingerprint: fingerprint,
     });
   } else if (existingCred[0].keyFingerprint !== fingerprint) {
     await db
       .update(credentials)
-      .set({ keyFingerprint: fingerprint, label: "Groq (env)" })
+      .set({ keyFingerprint: fingerprint, label })
       .where(eq(credentials.id, credentialId));
   }
 
-  const catalogIds = new Set(GROQ_MODELS.map((model) => model.id));
+  const catalogIds = new Set(models.map((model) => model.id));
 
-  for (const model of GROQ_MODELS) {
+  for (const model of models) {
     const bucketId = bucketIdForModel(fingerprint, model.id);
     const grantId = grantIdForModel(fingerprint, model.id);
 
@@ -143,53 +167,37 @@ export async function ensureGroqCredentialAndGrants() {
   return { credentialId, fingerprint };
 }
 
-export async function listEnabledModels() {
-  await ensureGroqCredentialAndGrants();
-  const fingerprint = apiKeyFingerprint();
-  const credentialId = credentialIdForFingerprint(fingerprint);
-
-  const rows = await db
-    .select({
-      modelId: modelGrants.modelId,
-      enabled: modelGrants.enabled,
-      bucketId: modelGrants.bucketId,
-      rpd: quotaBuckets.rpd,
-      tpd: quotaBuckets.tpd,
-      tpm: quotaBuckets.tpm,
-      label: quotaBuckets.label,
-    })
-    .from(modelGrants)
-    .innerJoin(quotaBuckets, eq(modelGrants.bucketId, quotaBuckets.id))
-    .where(
-      and(
-        eq(modelGrants.credentialId, credentialId),
-        eq(modelGrants.enabled, true)
-      )
-    );
-
-  const defaultId = getDefaultGroqModelId();
-  return rows
-    .map((row) => ({
-      id: row.modelId,
-      label: row.label || getGroqModel(row.modelId)?.label || row.modelId,
-      provider: GROQ_PROVIDER,
-      default: row.modelId === defaultId,
-      tools: getGroqModel(row.modelId)?.tools !== false,
-      bucketId: row.bucketId,
-      limits: {
-        rpd: row.rpd,
-        tpd: row.tpd,
-        tpm: row.tpm,
-      },
-    }))
-    .sort((a, b) => Number(b.default) - Number(a.default) || a.label.localeCompare(b.label));
+export async function ensureGroqCredentialAndGrants() {
+  return ensureProviderCredentialAndGrants({
+    provider: GROQ_PROVIDER,
+    label: "Groq (env)",
+    rawKey: requireGroqKey(),
+    models: GROQ_MODELS,
+  });
 }
 
-export async function resolveModelGrant(modelId) {
+export async function ensureAnthropicCredentialAndGrants() {
+  return ensureProviderCredentialAndGrants({
+    provider: ANTHROPIC_PROVIDER,
+    label: "Anthropic (env)",
+    rawKey: requireAnthropicKey(),
+    models: ANTHROPIC_MODELS,
+  });
+}
+
+async function ensureAllProviderGrants() {
   await ensureGroqCredentialAndGrants();
-  const resolvedId = modelId || getDefaultGroqModelId();
-  const fingerprint = apiKeyFingerprint();
-  const credentialId = credentialIdForFingerprint(fingerprint);
+  if (hasAnthropicKey()) {
+    await ensureAnthropicCredentialAndGrants();
+  }
+}
+
+function catalogMeta(modelId) {
+  return getGroqModel(modelId) || getAnthropicModel(modelId) || null;
+}
+
+export async function listEnabledModels() {
+  await ensureAllProviderGrants();
 
   const rows = await db
     .select({
@@ -207,7 +215,56 @@ export async function resolveModelGrant(modelId) {
     .innerJoin(credentials, eq(modelGrants.credentialId, credentials.id))
     .where(
       and(
-        eq(modelGrants.credentialId, credentialId),
+        eq(credentials.userId, LOCAL_USER_ID),
+        eq(modelGrants.enabled, true)
+      )
+    );
+
+  const defaultId = getDefaultGroqModelId();
+  return rows
+    .map((row) => {
+      const meta = catalogMeta(row.modelId);
+      return {
+        id: row.modelId,
+        label: row.label || meta?.label || row.modelId,
+        provider: row.provider,
+        default: row.modelId === defaultId,
+        tools: meta?.tools !== false,
+        bucketId: row.bucketId,
+        limits: {
+          rpd: row.rpd,
+          tpd: row.tpd,
+          tpm: row.tpm,
+        },
+      };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.default) - Number(a.default) || a.label.localeCompare(b.label)
+    );
+}
+
+export async function resolveModelGrant(modelId) {
+  await ensureAllProviderGrants();
+  const resolvedId = modelId || getDefaultGroqModelId();
+
+  const rows = await db
+    .select({
+      modelId: modelGrants.modelId,
+      enabled: modelGrants.enabled,
+      bucketId: modelGrants.bucketId,
+      provider: credentials.provider,
+      rpd: quotaBuckets.rpd,
+      tpd: quotaBuckets.tpd,
+      tpm: quotaBuckets.tpm,
+      label: quotaBuckets.label,
+    })
+    .from(modelGrants)
+    .innerJoin(quotaBuckets, eq(modelGrants.bucketId, quotaBuckets.id))
+    .innerJoin(credentials, eq(modelGrants.credentialId, credentials.id))
+    .where(
+      and(
+        eq(credentials.userId, LOCAL_USER_ID),
         eq(modelGrants.modelId, resolvedId),
         eq(modelGrants.enabled, true)
       )

@@ -6,6 +6,7 @@ import {
 } from "./chat/storage";
 import { SIDEBAR_WIDTH } from "./chat/constants";
 import MarkdownMessage from "./MarkdownMessage";
+import { ChatUiActionsProvider } from "./markdown/chatUiActions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -247,91 +248,107 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
       <main className="flex-1 flex flex-col p-4 min-w-0">
         <Card className="flex-grow overflow-auto bg-muted/40">
           <CardContent className="pt-6 space-y-3">
-            {!activeChat && (
-              <p className="text-muted-foreground">
-                Select or create a chat to begin.
-              </p>
-            )}
+            <ChatUiActionsProvider
+              sendMessage={sendMessage}
+              isSending={isSending}
+            >
+              {!activeChat && (
+                <p className="text-muted-foreground">
+                  Select or create a chat to begin.
+                </p>
+              )}
 
-            {activeChat &&
-              activeMessages.map((msg, index) => {
-                if (msg.role === "error") {
+              {activeChat &&
+                activeMessages.map((msg, index) => {
+                  if (msg.role === "error") {
+                    return (
+                      <div
+                        key={msg.id || index}
+                        className="rounded-lg border border-destructive/40 bg-destructive/10 text-destructive px-3 py-2 text-sm mr-8"
+                        role="alert"
+                      >
+                        <div className="text-xs font-medium mb-1">Error</div>
+                        {msg.content}
+                      </div>
+                    );
+                  }
+
+                  const isLastAssistant =
+                    msg.role === "assistant" &&
+                    index === activeMessages.length - 1;
+
                   return (
                     <div
                       key={msg.id || index}
-                      className="rounded-lg border border-destructive/40 bg-destructive/10 text-destructive px-3 py-2 text-sm mr-8"
-                      role="alert"
+                      className={`group/msg relative rounded-lg px-3 py-2 text-sm text-left overflow-x-auto ${
+                        msg.role === "user"
+                          ? "bg-primary text-primary-foreground ml-8"
+                          : "bg-background border mr-8"
+                      }`}
+                      title={
+                        msg.usage
+                          ? [
+                              `${msg.usage.total} tokens (prompt ${msg.usage.prompt}, completion ${msg.usage.completion})`,
+                              msg.usage.costLabel
+                                ? `est. ${msg.usage.costLabel} (${msg.usage.costCzkLabel})`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")
+                          : undefined
+                      }
                     >
-                      <div className="text-xs font-medium mb-1">Error</div>
-                      {msg.content}
+                      <div className="text-xs font-medium opacity-70 mb-1 capitalize flex items-center justify-between gap-2">
+                        <span>
+                          {msg.role}
+                          {msg.streaming ? " · streaming" : ""}
+                          {msg.stopped ? " · stopped" : ""}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {msg.usage && (
+                            <span className="font-normal opacity-0 group-hover/msg:opacity-70 transition-opacity tabular-nums">
+                              {msg.usage.costLabel
+                                ? `${msg.usage.costLabel} · ${msg.usage.total} tok`
+                                : `${msg.usage.total} tok`}
+                            </span>
+                          )}
+                          {isLastAssistant && canRegenerate && (
+                            <button
+                              type="button"
+                              className="font-normal opacity-0 group-hover/msg:opacity-70 hover:opacity-100 transition-opacity"
+                              onClick={regenerateLastReply}
+                            >
+                              Regenerate
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {msg.streaming && !msg.content ? (
+                        <span className="inline-flex items-center gap-1 text-muted-foreground">
+                          Thinking
+                          <span className="typing-dots">
+                            <span>.</span>
+                            <span>.</span>
+                            <span>.</span>
+                          </span>
+                        </span>
+                      ) : (
+                        <MarkdownMessage
+                          content={msg.content}
+                          streaming={Boolean(msg.streaming)}
+                          className={
+                            msg.role === "user"
+                              ? "markdown-body--on-primary"
+                              : ""
+                          }
+                        />
+                      )}
                     </div>
                   );
-                }
+                })}
 
-                const isLastAssistant =
-                  msg.role === "assistant" &&
-                  index === activeMessages.length - 1;
-
-                return (
-                  <div
-                    key={msg.id || index}
-                    className={`group/msg relative rounded-lg px-3 py-2 text-sm text-left overflow-x-auto ${
-                      msg.role === "user"
-                        ? "bg-primary text-primary-foreground ml-8"
-                        : "bg-background border mr-8"
-                    }`}
-                    title={
-                      msg.usage
-                        ? `${msg.usage.total} tokens (prompt ${msg.usage.prompt}, completion ${msg.usage.completion})`
-                        : undefined
-                    }
-                  >
-                    <div className="text-xs font-medium opacity-70 mb-1 capitalize flex items-center justify-between gap-2">
-                      <span>
-                        {msg.role}
-                        {msg.streaming ? " · streaming" : ""}
-                        {msg.stopped ? " · stopped" : ""}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        {msg.usage && (
-                          <span className="font-normal opacity-0 group-hover/msg:opacity-70 transition-opacity tabular-nums">
-                            {msg.usage.total} tok
-                          </span>
-                        )}
-                        {isLastAssistant && canRegenerate && (
-                          <button
-                            type="button"
-                            className="font-normal opacity-0 group-hover/msg:opacity-70 hover:opacity-100 transition-opacity"
-                            onClick={regenerateLastReply}
-                          >
-                            Regenerate
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    {msg.streaming && !msg.content ? (
-                      <span className="inline-flex items-center gap-1 text-muted-foreground">
-                        Thinking
-                        <span className="typing-dots">
-                          <span>.</span>
-                          <span>.</span>
-                          <span>.</span>
-                        </span>
-                      </span>
-                    ) : (
-                      <MarkdownMessage
-                        content={msg.content}
-                        streaming={Boolean(msg.streaming)}
-                        className={
-                          msg.role === "user" ? "markdown-body--on-primary" : ""
-                        }
-                      />
-                    )}
-                  </div>
-                );
-              })}
-
-            <div ref={messagesEndRef} />
+              <div ref={messagesEndRef} />
+            </ChatUiActionsProvider>
           </CardContent>
         </Card>
 

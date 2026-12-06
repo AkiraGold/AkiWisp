@@ -49,6 +49,9 @@ function toMessageUsage(usage) {
     total: usage.lastRequestTokens,
     prompt: usage.promptTokens,
     completion: usage.completionTokens,
+    costUsd: usage.lastRequestCostUsd ?? null,
+    costLabel: usage.lastRequestCost?.costLabel || null,
+    costCzkLabel: usage.lastRequestCost?.costCzkLabel || null,
   };
 }
 

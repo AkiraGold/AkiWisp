@@ -1,3 +1,5 @@
+import { getAnthropicModel } from "./anthropicCatalog.js";
+
 export const GROQ_PROVIDER = "groq";
 export const LOCAL_SIRI_PROVIDER = "local_siri";
 
@@ -12,6 +14,8 @@ export const GROQ_MODELS = [
     rpd: 1_000,
     tpd: 200_000,
     tpm: 8_000,
+    inputUsdPerMTok: 0,
+    outputUsdPerMTok: 0,
   },
   {
     id: "openai/gpt-oss-120b",
@@ -21,6 +25,8 @@ export const GROQ_MODELS = [
     rpd: 1_000,
     tpd: 200_000,
     tpm: 8_000,
+    inputUsdPerMTok: 0,
+    outputUsdPerMTok: 0,
   },
   {
     id: "qwen/qwen3.8-27b",
@@ -29,7 +35,9 @@ export const GROQ_MODELS = [
     tools: true,
     rpd: 1_000,
     tpd: 200_000,
-    tpm: 8_000,
+    tpm: 7_000,
+    inputUsdPerMTok: 0,
+    outputUsdPerMTok: 0,
   },
   {
     id: "allam-2-7b",
@@ -39,11 +47,17 @@ export const GROQ_MODELS = [
     rpd: 1_440,
     tpd: 500_000,
     tpm: 30_000,
+    inputUsdPerMTok: 0,
+    outputUsdPerMTok: 0,
   },
 ];
 
 export function modelSupportsTools(modelId) {
-  return getGroqModel(modelId)?.tools !== false;
+  const groq = getGroqModel(modelId);
+  if (groq) return groq.tools !== false;
+  const anthropic = getAnthropicModel(modelId);
+  if (anthropic) return anthropic.tools !== false;
+  return false;
 }
 
 export function getGroqModel(modelId) {
