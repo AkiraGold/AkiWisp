@@ -1,10 +1,27 @@
 import Foundation
 
-struct ToolInvocation {
+struct ToolInvocation: Sendable {
   let name: String
+  let argumentsJSON: String
   let result: String
+
   var resultPreview: String {
     result.count > 500 ? String(result.prefix(500)) + "…" : result
+  }
+
+  func asTraceEntry() -> [String: Any] {
+    var entry: [String: Any] = [
+      "name": name,
+      "arguments": argumentsJSON,
+    ]
+    if let data = result.data(using: .utf8),
+       let obj = try? JSONSerialization.jsonObject(with: data)
+    {
+      entry["result"] = obj
+    } else {
+      entry["result"] = result
+    }
+    return entry
   }
 }
 
@@ -23,8 +40,22 @@ enum ToolRuntime {
   }
 
   static func execute(name: String, arguments: [String: Any]) async throws -> String {
+    let argumentsJSON: String = {
+      guard
+        let data = try? JSONSerialization.data(withJSONObject: arguments),
+        let text = String(data: data, encoding: .utf8)
+      else {
+        return "{}"
+      }
+      return text
+    }()
+
     guard let url = URL(string: "\(apiBase)/api/bridge/tools") else {
-      return #"{"error":"bad_api_url"}"#
+      let err = #"{"error":"bad_api_url"}"#
+      invocations.append(
+        ToolInvocation(name: name, argumentsJSON: argumentsJSON, result: err)
+      )
+      return err
     }
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
@@ -43,10 +74,14 @@ enum ToolRuntime {
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
     guard let text = String(data: data, encoding: .utf8) else {
       let err = #"{"error":"empty_tool_response","status":\#(status)}"#
-      invocations.append(ToolInvocation(name: name, result: err))
+      invocations.append(
+        ToolInvocation(name: name, argumentsJSON: argumentsJSON, result: err)
+      )
       return err
     }
-    invocations.append(ToolInvocation(name: name, result: text))
+    invocations.append(
+      ToolInvocation(name: name, argumentsJSON: argumentsJSON, result: text)
+    )
     if status >= 400 {
       return #"{"error":"tool_http_\#(status)","body":\#(jsonStringLiteral(text))}"#
     }

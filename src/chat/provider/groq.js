@@ -1,6 +1,6 @@
 import { FREE_RPD, FREE_TPD, FREE_TPM, MODEL } from "../constants";
 import { fetchUsage } from "../api";
-import { toolPartsFromTrace } from "../parts";
+import { toolPartsFromTrace, toolPartsFromToolsUsed } from "../parts";
 
 const API_URL = "/api/chat/completions";
 
@@ -179,6 +179,12 @@ export async function streamChatCompletion(
 
       if (parsed?.type === "tool_trace") {
         parts = toolPartsFromTrace(parsed.trace);
+        onParts?.(parts);
+        continue;
+      }
+
+      if (parsed?.type === "tools_used" && !parts.length) {
+        parts = toolPartsFromToolsUsed(parsed.tools);
         onParts?.(parts);
         continue;
       }

@@ -88,3 +88,26 @@ export function toolPartsFromTrace(trace = []) {
     })
   );
 }
+
+export function toolPartsFromToolsUsed(tools = []) {
+  if (!Array.isArray(tools)) return [];
+  const seenNames = new Set();
+  const entries = [];
+  for (const tool of tools) {
+    if (typeof tool === "string") {
+      const name = tool.trim();
+      if (!name || seenNames.has(name)) continue;
+      seenNames.add(name);
+      entries.push({ name, result: { ok: true } });
+      continue;
+    }
+    if (tool && typeof tool === "object") {
+      entries.push({
+        name: tool.name || "tool",
+        arguments: tool.arguments ?? tool.args,
+        result: tool.result ?? { ok: true },
+      });
+    }
+  }
+  return toolPartsFromTrace(entries);
+}

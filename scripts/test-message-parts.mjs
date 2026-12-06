@@ -1,5 +1,9 @@
 import { buildApiMessages } from "../src/chat/context.js";
-import { toolPartsFromTrace, normalizeParts } from "../src/chat/parts.js";
+import {
+  toolPartsFromTrace,
+  toolPartsFromToolsUsed,
+  normalizeParts,
+} from "../src/chat/parts.js";
 import { createChat, createMessage, normalizeChat } from "../src/chat/storage.js";
 
 const trace = [
@@ -47,16 +51,39 @@ const packingHasContent = packed.messages.some((message) =>
 const junk = normalizeParts([{ type: "tool" }, { type: "text", text: "" }, null]);
 const junkEmpty = junk.length === 0;
 
+const siriParts = toolPartsFromToolsUsed([
+  "search_places",
+  "search_places",
+  { name: "web_search", result: { ok: false, error: "offline" } },
+]);
+const siriOk =
+  siriParts.length === 2 &&
+  siriParts[0].name === "search_places" &&
+  siriParts[0].ok === true &&
+  siriParts[1].name === "web_search" &&
+  siriParts[1].ok === false;
+
 console.log({
   okShape,
   roundTrip,
   packingIgnoresParts,
   packingHasContent,
   junkEmpty,
+  siriOk,
   parts,
+  siriParts,
 });
 
-if (!(okShape && roundTrip && packingIgnoresParts && packingHasContent && junkEmpty)) {
+if (
+  !(
+    okShape &&
+    roundTrip &&
+    packingIgnoresParts &&
+    packingHasContent &&
+    junkEmpty &&
+    siriOk
+  )
+) {
   process.exit(1);
 }
 console.log("OK");

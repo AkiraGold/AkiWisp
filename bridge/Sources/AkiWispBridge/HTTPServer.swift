@@ -270,7 +270,7 @@ final class HTTPServer: @unchecked Sendable {
           separator: ","
         )
         let payload = """
-        {"id":"chatcmpl-bridge","object":"chat.completion","model":"local_siri","choices":[{"index":0,"message":{"role":"assistant","content":"\(self.jsonEscape(result.content))"},"finish_reason":"stop"}],"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0},"tools_used":[\(toolsJson)]}
+        {"id":"chatcmpl-bridge","object":"chat.completion","model":"local_siri","choices":[{"index":0,"message":{"role":"assistant","content":"\(self.jsonEscape(result.content))"},"finish_reason":"stop"}],"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0},"tools_used":[\(toolsJson)],"tool_trace":\(result.toolTraceJSON)}
         """
         self.respond(connection, status: 200, body: payload)
       }
@@ -312,15 +312,16 @@ final class HTTPServer: @unchecked Sendable {
           completion: .contentProcessed { _ in }
         )
       }
-      if !result.toolNames.isEmpty {
+      if !result.tools.isEmpty {
         let toolsJson = result.toolNames.map { "\"\(self.jsonEscape($0))\"" }.joined(
           separator: ","
         )
-        let trace = """
+        let events = """
+        data: {"type":"tool_trace","trace":\(result.toolTraceJSON)}\n\n
         data: {"type":"tools_used","tools":[\(toolsJson)]}\n\n
         """
         connection.send(
-          content: Data(trace.utf8),
+          content: Data(events.utf8),
           contentContext: .defaultMessage,
           isComplete: false,
           completion: .contentProcessed { _ in }

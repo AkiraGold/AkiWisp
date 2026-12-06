@@ -8,7 +8,19 @@ struct ChatMessage: Decodable {
 
 struct ChatEngineResult: Sendable {
   let content: String
-  let toolNames: [String]
+  let tools: [ToolInvocation]
+
+  var toolNames: [String] { tools.map(\.name) }
+  var toolTraceJSON: String {
+    let trace = tools.map { $0.asTraceEntry() }
+    guard
+      let data = try? JSONSerialization.data(withJSONObject: trace),
+      let text = String(data: data, encoding: .utf8)
+    else {
+      return "[]"
+    }
+    return text
+  }
 }
 
 enum ChatEngine {
@@ -34,9 +46,9 @@ enum ChatEngine {
     try ensureAvailable()
     ToolRuntime.resetInvocations()
     var content = try await respondOnce(messages: messages, enableTools: enableTools)
-    var names = ToolRuntime.invocations.map(\.name)
+    var tools = ToolRuntime.invocations
 
-    if enableTools && names.isEmpty && shouldNudgeForTools(messages) {
+    if enableTools && tools.isEmpty && shouldNudgeForTools(messages) {
       ToolRuntime.resetInvocations()
       var nudged = messages
       nudged.append(
@@ -50,10 +62,11 @@ enum ChatEngine {
         )
       )
       content = try await respondOnce(messages: nudged, enableTools: true)
-      names = ToolRuntime.invocations.map(\.name)
+      tools = ToolRuntime.invocations
     }
 
     let placeQuery = looksLikePlaceQuery(lastUserText(messages))
+    let names = tools.map(\.name)
 
     // On-device JSON for places/map is often invalid — prefer tool-built fences.
     if enableTools && placeQuery && names.contains("search_places"),
@@ -73,7 +86,7 @@ enum ChatEngine {
       .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    return ChatEngineResult(content: content, toolNames: names)
+    return ChatEngineResult(content: content, tools: tools)
   }
 
   private static func lastUserText(_ messages: [ChatMessage]) -> String {
