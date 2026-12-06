@@ -384,6 +384,7 @@ export function useChatSession({ onUsageChange } = {}) {
       let fenceAttempt = 0;
       let finalContent = "";
       let finalUsage = null;
+      let finalParts = [];
       let titleResult = null;
       const keptMessages = [...nextMessages];
 
@@ -409,6 +410,23 @@ export function useChatSession({ onUsageChange } = {}) {
                 )
               );
             },
+            onParts: (nextParts) => {
+              const targetId = activeAssistantId;
+              setChats((prevChats) =>
+                prevChats.map((chat) =>
+                  chat.id === chatId
+                    ? {
+                        ...chat,
+                        messages: chat.messages.map((message) =>
+                          message.id === targetId
+                            ? { ...message, parts: nextParts, streaming: true }
+                            : message
+                        ),
+                      }
+                    : chat
+                )
+              );
+            },
           });
 
           const settled =
@@ -424,6 +442,9 @@ export function useChatSession({ onUsageChange } = {}) {
           }
 
           const messageUsage = toMessageUsage(completion.usage);
+          const messageParts = Array.isArray(completion.parts)
+            ? completion.parts
+            : [];
           const validation = validateRichFences(completion.content);
           const canRetry =
             !validation.ok && fenceAttempt < MAX_FENCE_RETRIES;
@@ -448,6 +469,7 @@ export function useChatSession({ onUsageChange } = {}) {
                             ? {
                                 ...message,
                                 content: completion.content,
+                                parts: messageParts,
                                 streaming: false,
                                 stopped: false,
                                 usage: messageUsage,
@@ -467,6 +489,7 @@ export function useChatSession({ onUsageChange } = {}) {
               createMessage("assistant", completion.content, {
                 id: failedId,
                 usage: messageUsage,
+                parts: messageParts,
                 fenceInvalid: true,
                 excludeFromContext: true,
                 fenceErrors: validation.errors,
@@ -487,6 +510,7 @@ export function useChatSession({ onUsageChange } = {}) {
 
           finalContent = completion.content;
           finalUsage = messageUsage;
+          finalParts = messageParts;
           setChats((prevChats) =>
             prevChats.map((chat) =>
               chat.id === chatId
@@ -501,6 +525,7 @@ export function useChatSession({ onUsageChange } = {}) {
                         ? {
                             ...message,
                             content: completion.content,
+                            parts: messageParts,
                             streaming: false,
                             stopped: false,
                             usage: messageUsage,
@@ -534,6 +559,7 @@ export function useChatSession({ onUsageChange } = {}) {
         const finalMessage = createMessage("assistant", finalContent, {
           id: activeAssistantId,
           usage: finalUsage,
+          parts: finalParts,
         });
         const validation = validateRichFences(finalContent);
         if (!validation.ok) {

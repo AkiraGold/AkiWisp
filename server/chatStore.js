@@ -26,6 +26,7 @@ function chatRowToClient(chat, chatMessages) {
       content: message.content,
       createdAt: new Date(message.createdAt).toISOString(),
       usage: message.usage || null,
+      parts: Array.isArray(message.parts) ? message.parts : [],
       stopped: Boolean(message.stopped),
     })),
   };
@@ -99,6 +100,7 @@ export async function replaceAllChats(nextChats = []) {
             ? new Date(message.createdAt)
             : new Date(),
           usage: message.usage || null,
+          parts: Array.isArray(message.parts) ? message.parts : [],
           stopped: Boolean(message.stopped),
           position: i,
         });

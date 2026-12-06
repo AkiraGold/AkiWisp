@@ -1,0 +1,90 @@
+const PREVIEW_CHARS = 160;
+
+function previewValue(value) {
+  if (value == null) return "";
+  if (typeof value === "string") {
+    const text = value.trim();
+    return text.length > PREVIEW_CHARS
+      ? `${text.slice(0, PREVIEW_CHARS - 1)}…`
+      : text;
+  }
+  try {
+    const text = JSON.stringify(value);
+    return text.length > PREVIEW_CHARS
+      ? `${text.slice(0, PREVIEW_CHARS - 1)}…`
+      : text;
+  } catch {
+    return "";
+  }
+}
+
+function parseArgs(raw) {
+  if (raw == null) return undefined;
+  if (typeof raw === "object") return raw;
+  if (typeof raw !== "string") return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return { raw };
+  }
+}
+
+export function normalizeParts(parts) {
+  if (!Array.isArray(parts)) return [];
+  const out = [];
+  for (const part of parts) {
+    if (!part || typeof part !== "object") continue;
+    if (part.type === "tool") {
+      const name = String(part.name || "").trim();
+      if (!name) continue;
+      out.push({
+        type: "tool",
+        id: String(part.id || `${name}-${out.length}`),
+        name,
+        ...(part.args !== undefined ? { args: part.args } : {}),
+        ...(part.resultPreview
+          ? { resultPreview: String(part.resultPreview) }
+          : {}),
+        ...(typeof part.ok === "boolean" ? { ok: part.ok } : {}),
+      });
+      continue;
+    }
+    if (part.type === "text") {
+      const text = String(part.text || "");
+      if (!text) continue;
+      out.push({ type: "text", text });
+    }
+  }
+  return out;
+}
+
+export function toolPartsFromTrace(trace = []) {
+  if (!Array.isArray(trace)) return [];
+  return normalizeParts(
+    trace.map((entry, index) => {
+      const name = String(entry?.name || "tool").trim() || "tool";
+      const result = entry?.result;
+      const ok =
+        result && typeof result === "object"
+          ? result.ok !== false && !result.error
+          : true;
+      return {
+        type: "tool",
+        id: `${name}-${index}`,
+        name,
+        args: parseArgs(entry?.arguments),
+        resultPreview: previewValue(
+          result && typeof result === "object"
+            ? result.error ||
+                result.query ||
+                result.text ||
+                result.results ||
+                result.places ||
+                result
+            : result
+        ),
+        ok,
+      };
+    })
+  );
+}

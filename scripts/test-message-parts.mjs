@@ -1,0 +1,62 @@
+import { buildApiMessages } from "../src/chat/context.js";
+import { toolPartsFromTrace, normalizeParts } from "../src/chat/parts.js";
+import { createChat, createMessage, normalizeChat } from "../src/chat/storage.js";
+
+const trace = [
+  {
+    name: "search_places",
+    arguments: JSON.stringify({ query: "Subway Brno" }),
+    result: { ok: true, query: "Subway Brno", places: [{ name: "Subway" }] },
+  },
+  {
+    name: "web_search",
+    arguments: '{"query":"news"}',
+    result: { ok: false, error: "rate limited" },
+  },
+];
+
+const parts = toolPartsFromTrace(trace);
+const okShape =
+  parts.length === 2 &&
+  parts[0].type === "tool" &&
+  parts[0].name === "search_places" &&
+  parts[0].ok === true &&
+  /Subway Brno/.test(parts[0].resultPreview || "") &&
+  parts[1].ok === false;
+
+const chat = createChat(0, { modelId: "openai/gpt-oss-20b" });
+chat.messages = [
+  createMessage("user", "find Subway in Brno"),
+  createMessage("assistant", "Found a Subway.", { parts }),
+];
+const normalized = normalizeChat(chat);
+const keptParts = normalized.messages.find((m) => m.role === "assistant")?.parts;
+const roundTrip = Array.isArray(keptParts) && keptParts.length === 2;
+
+const packed = buildApiMessages(
+  normalized,
+  createMessage("user", "thanks")
+);
+const packingIgnoresParts = packed.messages.every(
+  (message) => message.parts === undefined
+);
+const packingHasContent = packed.messages.some((message) =>
+  /Found a Subway/.test(message.content || "")
+);
+
+const junk = normalizeParts([{ type: "tool" }, { type: "text", text: "" }, null]);
+const junkEmpty = junk.length === 0;
+
+console.log({
+  okShape,
+  roundTrip,
+  packingIgnoresParts,
+  packingHasContent,
+  junkEmpty,
+  parts,
+});
+
+if (!(okShape && roundTrip && packingIgnoresParts && packingHasContent && junkEmpty)) {
+  process.exit(1);
+}
+console.log("OK");

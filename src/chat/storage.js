@@ -5,6 +5,7 @@ import {
   SIDEBAR_WIDTH_STORAGE_KEY,
   SIDEBAR_WIDTH,
 } from "./constants";
+import { normalizeParts } from "./parts";
 
 function safeJsonParse(raw, fallback) {
   try {
@@ -32,6 +33,7 @@ function normalizeMessage(message) {
   return createMessage(message.role, message.content, {
     ...message,
     usage: message.usage ?? null,
+    parts: normalizeParts(message.parts),
   });
 }
 

@@ -172,16 +172,22 @@ export default function UsageMeter({ usage }) {
                   requests.hot ? "text-destructive" : "text-foreground"
                 }`}
               >
-                {formatCount(requests.left)}
+                {requests.left != null && requests.used >= (requests.max || 0)
+                  ? formatCount(requests.used)
+                  : formatCount(requests.left)}
               </span>{" "}
-              requests left
+              {requests.left != null && requests.used >= (requests.max || 0)
+                ? "requests today"
+                : "requests left"}
             </span>
             <span
               className={`hidden whitespace-nowrap tabular-nums sm:inline ${
                 tokens.hot ? "font-medium text-destructive" : ""
               }`}
             >
-              {formatCount(tokens.left)} tokens left
+              {tokens.left != null && tokens.used >= (tokens.max || 0)
+                ? `${formatCount(tokens.used)} today`
+                : `${formatCount(tokens.left)} tokens left`}
             </span>
           </>
         )}
@@ -206,8 +212,24 @@ export default function UsageMeter({ usage }) {
           ) : null}
 
           <div className={`space-y-2.5 ${usage.priced ? "mt-3 border-t pt-3" : ""}`}>
-            <QuotaRow label="Requests today" q={requests} />
-            <QuotaRow label="Tokens today" q={tokens} />
+            <QuotaRow
+              label="Requests today"
+              q={requests}
+              note={
+                requests.hot
+                  ? "Soft catalog cap — provider may still accept requests."
+                  : null
+              }
+            />
+            <QuotaRow
+              label="Tokens today"
+              q={tokens}
+              note={
+                tokens.hot
+                  ? "Soft catalog cap — provider may still accept requests."
+                  : null
+              }
+            />
             {tpm ? (
               <QuotaRow
                 label="Tokens per minute"

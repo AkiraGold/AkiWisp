@@ -11,6 +11,29 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
+function ToolPartsStrip({ parts }) {
+  const tools = (parts || []).filter((part) => part?.type === "tool");
+  if (!tools.length) return null;
+  return (
+    <div className="mb-2 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+      {tools.map((part) => (
+        <span
+          key={part.id || part.name}
+          className={`rounded border px-1.5 py-0.5 tabular-nums ${
+            part.ok === false
+              ? "border-destructive/40 text-destructive"
+              : "border-border/70 bg-muted/40"
+          }`}
+          title={part.resultPreview || undefined}
+        >
+          {part.name}
+          {part.ok === false ? " · fail" : ""}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 const ChatApp = ({ onUsageChange, onModelChange }) => {
   const {
     chats,
@@ -334,6 +357,9 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
                           )}
                         </div>
                       </div>
+                      {msg.role === "assistant" ? (
+                        <ToolPartsStrip parts={msg.parts} />
+                      ) : null}
                       {msg.streaming && !msg.content ? (
                         <span className="inline-flex items-center gap-1 text-muted-foreground">
                           Thinking

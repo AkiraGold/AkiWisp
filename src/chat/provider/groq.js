@@ -1,5 +1,6 @@
 import { FREE_RPD, FREE_TPD, FREE_TPM, MODEL } from "../constants";
 import { fetchUsage } from "../api";
+import { toolPartsFromTrace } from "../parts";
 
 const API_URL = "/api/chat/completions";
 
@@ -107,7 +108,7 @@ export async function fetchChatCompletion(messages, { signal, model } = {}) {
 
 export async function streamChatCompletion(
   messages,
-  { signal, onDelta, model } = {}
+  { signal, onDelta, onParts, model } = {}
 ) {
   let response;
   try {
@@ -154,6 +155,7 @@ export async function streamChatCompletion(
   let buffer = "";
   let content = "";
   let appUsage = null;
+  let parts = [];
 
   const consumeEvent = (rawEvent) => {
     const lines = rawEvent.split("\n");
@@ -175,7 +177,11 @@ export async function streamChatCompletion(
         throw new Error(parsed.error.message);
       }
 
-      if (parsed?.type === "tool_trace") continue;
+      if (parsed?.type === "tool_trace") {
+        parts = toolPartsFromTrace(parsed.trace);
+        onParts?.(parts);
+        continue;
+      }
 
       if (parsed?.type === "app_usage" && parsed.usage) {
         appUsage = parsed.usage;
@@ -206,6 +212,7 @@ export async function streamChatCompletion(
           return {
             content,
             usage: appUsage,
+            parts,
             canceled: false,
           };
         }
@@ -226,6 +233,7 @@ export async function streamChatCompletion(
   return {
     content,
     usage: appUsage,
+    parts,
     canceled: false,
   };
 }

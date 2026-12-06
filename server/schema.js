@@ -113,6 +113,7 @@ export const messages = pgTable("messages", {
   content: text("content").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   usage: jsonb("usage"),
+  parts: jsonb("parts").notNull().default([]),
   stopped: boolean("stopped").notNull().default(false),
   position: integer("position").notNull(),
 });
