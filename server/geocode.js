@@ -117,17 +117,26 @@ function mapPlace(row, query) {
   };
 }
 
-function matchesBrand(place, query) {
+const GENERIC_PLACE_TOKEN =
+  /^(restaurants?|shops?|stores?|cafes?|places?|locations?|food|bars?|hotels?|pois?|near|nearby)$/i;
+
+function brandToken(query) {
   let first = String(query || "")
     .trim()
     .split(/\s+/)[0]
     ?.toLowerCase()
     .replace(/[^a-z0-9áéíóúýčďěňřšťžüöä]/gi, "");
-  if (!first || first.length < 3) return true;
-  // "subways" vs name "Subway"
+  if (!first || first.length < 3 || GENERIC_PLACE_TOKEN.test(first)) return null;
   if (first.length > 4 && first.endsWith("s")) first = first.slice(0, -1);
+  if (GENERIC_PLACE_TOKEN.test(first)) return null;
+  return first;
+}
+
+function matchesBrand(place, brand) {
+  if (!brand) return true;
   const name = String(place.name || "").toLowerCase();
-  return name.includes(first) || first.includes(name.replace(/[^a-z0-9]/gi, ""));
+  const compact = name.replace(/[^a-z0-9]/gi, "");
+  return name.includes(brand) || brand.includes(compact);
 }
 
 function stripPlaceStopWords(query) {
@@ -292,11 +301,10 @@ async function searchPlacesOnce(q0, { signal, limit, countries }) {
       .map((row) => mapPlace(row, q))
       .filter((row) => Number.isFinite(row.lat) && Number.isFinite(row.lng));
 
-    const branded = mapped.filter((place) => matchesBrand(place, q));
-    const next = (branded.length ? branded : mapped).slice(
-      0,
-      Math.min(10, Math.max(1, Number(limit) || 10))
-    );
+    const brand = brandToken(q);
+    const branded = mapped.filter((place) => matchesBrand(place, brand));
+    const pool = brand ? branded : mapped;
+    const next = pool.slice(0, Math.min(10, Math.max(1, Number(limit) || 10)));
     if (next.length) {
       results = next;
       usedQuery = q;

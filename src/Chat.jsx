@@ -283,19 +283,29 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
                       className={`group/msg relative rounded-lg px-3 py-2 text-sm text-left overflow-x-auto ${
                         msg.role === "user"
                           ? "bg-primary text-primary-foreground ml-8"
-                          : "bg-background border mr-8"
+                          : msg.fenceInvalid
+                            ? "bg-muted/40 border border-dashed border-muted-foreground/40 mr-8 opacity-70"
+                            : "bg-background border mr-8"
                       }`}
                       title={
-                        msg.usage
-                          ? [
-                              `${msg.usage.total} tokens (prompt ${msg.usage.prompt}, completion ${msg.usage.completion})`,
-                              msg.usage.costLabel
-                                ? `est. ${msg.usage.costLabel} (${msg.usage.costCzkLabel})`
-                                : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")
-                          : undefined
+                        msg.fenceInvalid
+                          ? `Invalid fence (dev, excluded from context)${
+                              msg.fenceErrors?.length
+                                ? `: ${msg.fenceErrors
+                                    .map((e) => `${e.lang}: ${e.message}`)
+                                    .join("; ")}`
+                                : ""
+                            }`
+                          : msg.usage
+                            ? [
+                                `${msg.usage.total} tokens (prompt ${msg.usage.prompt}, completion ${msg.usage.completion})`,
+                                msg.usage.costLabel
+                                  ? `est. ${msg.usage.costLabel} (${msg.usage.costCzkLabel})`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")
+                            : undefined
                       }
                     >
                       <div className="text-xs font-medium opacity-70 mb-1 capitalize flex items-center justify-between gap-2">
@@ -303,6 +313,7 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
                           {msg.role}
                           {msg.streaming ? " · streaming" : ""}
                           {msg.stopped ? " · stopped" : ""}
+                          {msg.fenceInvalid ? " · invalid fence · dev" : ""}
                         </span>
                         <div className="flex items-center gap-2">
                           {msg.usage && (

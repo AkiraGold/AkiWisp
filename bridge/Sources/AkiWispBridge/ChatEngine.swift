@@ -43,22 +43,51 @@ enum ChatEngine {
         ChatMessage(
           role: "user",
           content:
-            "You answered without calling any tool. Memory of prior empty searches is not authoritative. " +
-            "For places, shops, brands, locations, or \"which/where\" listing questions, you MUST call search_places now, then answer only from that tool result. " +
-            "For other real-world questions, call the matching tool. Only skip tools when none apply."
+            "You answered without calling any tool. " +
+            "If the latest user message needs real-world data and a registered tool applies " +
+            "(places/listings → search_places; web facts → web_search; etc.), call it now and answer from the result. " +
+            "If the message is chitchat, thanks, or otherwise needs no tool, keep a normal short reply — do not reuse an earlier place listing."
         )
       )
       content = try await respondOnce(messages: nudged, enableTools: true)
       names = ToolRuntime.invocations.map(\.name)
     }
 
-    if enableTools && names.contains("search_places") && !content.contains("```places"),
+    // Model JSON for places/map is often invalid — always prefer tool-built fences.
+    if enableTools && names.contains("search_places"),
        let fences = placesFencesFromTools()
     {
-      content = content.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n" + fences
+      let prose = stripFenceBlocks(
+        content,
+        languages: ["places", "place", "map"]
+      )
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      content = prose.isEmpty ? fences : prose + "\n\n" + fences
     }
 
     return ChatEngineResult(content: content, toolNames: names)
+  }
+
+  private static func stripFenceBlocks(_ text: String, languages: Set<String>) -> String {
+    let pattern = "```([\\w-]*)\\n?[\\s\\S]*?```"
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+    let ns = text as NSString
+    var result = text
+    let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+    for match in matches.reversed() {
+      guard match.numberOfRanges >= 2 else { continue }
+      let lang = ns.substring(with: match.range(at: 1)).lowercased()
+      if languages.contains(lang) {
+        if let range = Range(match.range, in: result) {
+          result.replaceSubrange(range, with: "")
+        }
+      }
+    }
+    return result.replacingOccurrences(
+      of: "\\n{3,}",
+      with: "\n\n",
+      options: .regularExpression
+    )
   }
 
   private static func placesFencesFromTools() -> String? {

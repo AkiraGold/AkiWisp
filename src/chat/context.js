@@ -7,9 +7,10 @@ import { estimateTokens, formatCompressedSummary } from "./compress";
 import { normalizePreview, retrieveRelevantMemory } from "./memory";
 import { composeSystemPrompt } from "./skills/index";
 import { selectSkills } from "./skills/select";
+import { isContextMessage } from "./validateFences";
 
 function isConversationMessage(message) {
-  return message?.role === "user" || message?.role === "assistant";
+  return isContextMessage(message);
 }
 
 const FRESH_LOOKUP_RE =

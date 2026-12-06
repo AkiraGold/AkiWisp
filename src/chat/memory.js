@@ -74,7 +74,9 @@ export function extractTerms(text) {
 }
 
 function isConversationMessage(message) {
-  return message?.role === "user" || message?.role === "assistant";
+  if (!message) return false;
+  if (message.fenceInvalid || message.excludeFromContext) return false;
+  return message.role === "user" || message.role === "assistant";
 }
 
 function isConfirmation(text) {

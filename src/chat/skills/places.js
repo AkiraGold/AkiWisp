@@ -10,7 +10,9 @@ export const placesSkill = {
     "Reason about where the user means, then put that geography in the search_places query (city/region/country as needed). " +
     "Only set countrycodes when you decided a country filter helps; \"\" is worldwide. " +
     "Emit ONE ```places JSON — pass through every non-null field from the tool result. Include imageUrl only when the tool returned one; never invent ratings or photos. " +
-    "Also emit one pins-only ```map {\"markers\":[{\"lat\":...,\"lng\":...,\"label\":\"Name\",\"query\":\"address\"},...]}. Short prose ok. " +
-    "Do not re-emit places/map on follow-ups unless asked or the places change. " +
+    "Also emit one pins-only ```map {\"markers\":[{\"lat\":...,\"lng\":...,\"label\":\"Name\",\"query\":\"address\"},...]}. " +
+    "Lead with one short sentence (confirm what you found); don't open with a bare fence. No essay. " +
+    "On unrelated follow-ups, answer normally — do not re-list places or re-call search_places. " +
+    "Do not re-emit places/map unless asked or the places change. " +
     "```places: {\"title\":\"optional\",\"places\":[{…tool fields…}]}.",
 };

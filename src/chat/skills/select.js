@@ -5,14 +5,19 @@ const PRIORITY = ["places", "nav", "forms", "ui", "viz"];
 function lastAssistantContent(messages = []) {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
-    if (message?.role === "assistant" && typeof message.content === "string") {
+    if (
+      message?.role === "assistant" &&
+      typeof message.content === "string" &&
+      !message.fenceInvalid &&
+      !message.excludeFromContext
+    ) {
       return message.content;
     }
   }
   return "";
 }
 
-function packSticky(pack, assistantText) {
+function packHasStickyFence(pack, assistantText) {
   if (!assistantText) return false;
   if (pack.stickyFence && pack.stickyFence.test(assistantText)) return true;
   if (pack.fence && assistantText.includes(`\`\`\`${pack.fence}`)) return true;
@@ -22,6 +27,14 @@ function packSticky(pack, assistantText) {
     );
   }
   return false;
+}
+
+function looksLikeSkillFollowUp(userText) {
+  const text = String(userText || "").trim();
+  if (!text || text.length > 160) return false;
+  return /\b(those|them|these|that one|the first|the second|the third|more|another|else|also|same|map|pins?|directions?|navigate|hours?|phone|call|website|open|closer|nearer|how far|which one)\b/i.test(
+    text
+  );
 }
 
 function packTriggered(pack, userText) {
@@ -39,7 +52,10 @@ export function selectSkills(userText, { modelId = null, messages = [] } = {}) {
   const matched = [];
 
   for (const pack of SKILL_PACKS) {
-    if (packTriggered(pack, userText) || packSticky(pack, assistantText)) {
+    const sticky =
+      packHasStickyFence(pack, assistantText) &&
+      looksLikeSkillFollowUp(userText);
+    if (packTriggered(pack, userText) || sticky) {
       matched.push(pack.id);
     }
   }

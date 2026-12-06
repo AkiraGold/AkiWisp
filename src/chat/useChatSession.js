@@ -31,6 +31,11 @@ import {
   readLegacyLocalChats,
   readLegacyLocalMemory,
 } from "./storage";
+import {
+  formatFenceRepairPrompt,
+  MAX_FENCE_RETRIES,
+  validateRichFences,
+} from "./validateFences";
 
 function chatIdFromPath() {
   const match = window.location.pathname.match(/^\/c\/(\d+)$/);
@@ -374,19 +379,28 @@ export function useChatSession({ onUsageChange } = {}) {
       setIsSending(true);
       const model = resolveModelId(currentChat);
 
+      let activeAssistantId = assistantMessageId;
+      let apiMessages = request.messages;
+      let fenceAttempt = 0;
+      let finalContent = "";
+      let finalUsage = null;
+      let titleResult = null;
+      const keptMessages = [...nextMessages];
+
       try {
-        const [completion, titleResult] = await Promise.all([
-          streamChatCompletion(request.messages, {
+        while (true) {
+          const streamPromise = streamChatCompletion(apiMessages, {
             signal: controller.signal,
             model,
             onDelta: (_delta, full) => {
+              const targetId = activeAssistantId;
               setChats((prevChats) =>
                 prevChats.map((chat) =>
                   chat.id === chatId
                     ? {
                         ...chat,
                         messages: chat.messages.map((message) =>
-                          message.id === assistantMessageId
+                          message.id === targetId
                             ? { ...message, content: full, streaming: true }
                             : message
                         ),
@@ -395,39 +409,121 @@ export function useChatSession({ onUsageChange } = {}) {
                 )
               );
             },
-          }),
-          titlePromise,
-        ]);
+          });
 
-        reportUsage(completion.usage);
-        if (titleResult?.usage) reportUsage(titleResult.usage);
+          const settled =
+            fenceAttempt === 0
+              ? await Promise.all([streamPromise, titlePromise])
+              : [await streamPromise, titleResult];
+          const completion = settled[0];
+          if (fenceAttempt === 0) titleResult = settled[1];
+
+          reportUsage(completion.usage);
+          if (fenceAttempt === 0 && titleResult?.usage) {
+            reportUsage(titleResult.usage);
+          }
+
+          const messageUsage = toMessageUsage(completion.usage);
+          const validation = validateRichFences(completion.content);
+          const canRetry =
+            !validation.ok && fenceAttempt < MAX_FENCE_RETRIES;
+
+          if (canRetry) {
+            const failedId = activeAssistantId;
+            const repairAssistant = createMessage("assistant", "", {
+              streaming: true,
+            });
+            setChats((prevChats) =>
+              prevChats.map((chat) =>
+                chat.id === chatId
+                  ? {
+                      ...chat,
+                      ...(titleResult?.title && !chat.titleLocked
+                        ? { title: titleResult.title }
+                        : {}),
+                      memory: request.memory,
+                      messages: [
+                        ...chat.messages.map((message) =>
+                          message.id === failedId
+                            ? {
+                                ...message,
+                                content: completion.content,
+                                streaming: false,
+                                stopped: false,
+                                usage: messageUsage,
+                                fenceInvalid: true,
+                                excludeFromContext: true,
+                                fenceErrors: validation.errors,
+                              }
+                            : message
+                        ),
+                        repairAssistant,
+                      ],
+                    }
+                  : chat
+              )
+            );
+            keptMessages.push(
+              createMessage("assistant", completion.content, {
+                id: failedId,
+                usage: messageUsage,
+                fenceInvalid: true,
+                excludeFromContext: true,
+                fenceErrors: validation.errors,
+              })
+            );
+            apiMessages = [
+              ...request.messages,
+              { role: "assistant", content: completion.content },
+              {
+                role: "user",
+                content: formatFenceRepairPrompt(validation.errors),
+              },
+            ];
+            activeAssistantId = repairAssistant.id;
+            fenceAttempt += 1;
+            continue;
+          }
+
+          finalContent = completion.content;
+          finalUsage = messageUsage;
+          setChats((prevChats) =>
+            prevChats.map((chat) =>
+              chat.id === chatId
+                ? {
+                    ...chat,
+                    ...(titleResult?.title && !chat.titleLocked
+                      ? { title: titleResult.title }
+                      : {}),
+                    memory: request.memory,
+                    messages: chat.messages.map((message) =>
+                      message.id === activeAssistantId
+                        ? {
+                            ...message,
+                            content: completion.content,
+                            streaming: false,
+                            stopped: false,
+                            usage: messageUsage,
+                            fenceInvalid: validation.ok
+                              ? false
+                              : true,
+                            excludeFromContext: validation.ok
+                              ? false
+                              : true,
+                            fenceErrors: validation.ok
+                              ? undefined
+                              : validation.errors,
+                          }
+                        : message
+                    ),
+                  }
+                : chat
+            )
+          );
+          break;
+        }
 
         const title = titleResult?.title ?? null;
-        const messageUsage = toMessageUsage(completion.usage);
-
-        setChats((prevChats) =>
-          prevChats.map((chat) =>
-            chat.id === chatId
-              ? {
-                  ...chat,
-                  ...(title && !chat.titleLocked ? { title } : {}),
-                  memory: request.memory,
-                  messages: chat.messages.map((message) =>
-                    message.id === assistantMessageId
-                      ? {
-                          ...message,
-                          content: completion.content,
-                          streaming: false,
-                          stopped: false,
-                          usage: messageUsage,
-                        }
-                      : message
-                  ),
-                }
-              : chat
-          )
-        );
-
         const resolvedTitle =
           title && !currentChat.titleLocked
             ? title
@@ -435,23 +531,30 @@ export function useChatSession({ onUsageChange } = {}) {
               ? "New chat"
               : currentChat.title;
 
-        rememberChatMessages(
-          { id: chatId, title: resolvedTitle },
-          [userMessage, createMessage("assistant", completion.content)],
-          { priorMessages: nextMessages }
-        );
+        const finalMessage = createMessage("assistant", finalContent, {
+          id: activeAssistantId,
+          usage: finalUsage,
+        });
+        const validation = validateRichFences(finalContent);
+        if (!validation.ok) {
+          finalMessage.fenceInvalid = true;
+          finalMessage.excludeFromContext = true;
+          finalMessage.fenceErrors = validation.errors;
+        }
+
+        if (!finalMessage.fenceInvalid) {
+          rememberChatMessages(
+            { id: chatId, title: resolvedTitle },
+            [userMessage, finalMessage],
+            { priorMessages: nextMessages }
+          );
+        }
 
         const chatAfterReply = {
           ...currentChat,
           ...(title && !currentChat.titleLocked ? { title } : {}),
           memory: request.memory,
-          messages: [
-            ...nextMessages,
-            createMessage("assistant", completion.content, {
-              id: assistantMessageId,
-              usage: messageUsage,
-            }),
-          ],
+          messages: [...keptMessages, finalMessage],
         };
         await maybeCompress(chatAfterReply, chatId);
       } catch (err) {
@@ -462,7 +565,7 @@ export function useChatSession({ onUsageChange } = {}) {
                 ? {
                     ...chat,
                     messages: chat.messages.map((message) => {
-                      if (message.id !== assistantMessageId) return message;
+                      if (message.id !== activeAssistantId) return message;
                       if (!message.content?.trim()) {
                         return {
                           ...message,
@@ -493,9 +596,9 @@ export function useChatSession({ onUsageChange } = {}) {
               ? {
                   ...chat,
                   messages: chat.messages.map((msg) =>
-                    msg.id === assistantMessageId
+                    msg.id === activeAssistantId
                       ? createMessage("error", message, {
-                          id: assistantMessageId,
+                          id: activeAssistantId,
                         })
                       : msg
                   ),
@@ -505,13 +608,13 @@ export function useChatSession({ onUsageChange } = {}) {
         );
 
         if (isFirstUserMessage && titlePromise) {
-          const titleResult = await titlePromise;
-          if (titleResult?.usage) reportUsage(titleResult.usage);
-          if (titleResult?.title) {
+          const settledTitle = titleResult || (await titlePromise);
+          if (settledTitle?.usage) reportUsage(settledTitle.usage);
+          if (settledTitle?.title) {
             setChats((prevChats) =>
               prevChats.map((chat) =>
                 chat.id === chatId && !chat.titleLocked
-                  ? { ...chat, title: titleResult.title }
+                  ? { ...chat, title: settledTitle.title }
                   : chat
               )
             );

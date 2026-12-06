@@ -47,7 +47,7 @@ struct SearchPlacesTool: Tool {
   struct Arguments: Sendable {
     @Guide(
       description:
-        "Search string after you decide the geography, e.g. brand + city/region/country the user meant"
+        "Must keep the brand or place name the user asked for, plus geography — e.g. Subway Trnava. Never drop the brand and search generic restaurants."
     )
     var query: String
   }
