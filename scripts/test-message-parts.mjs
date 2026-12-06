@@ -3,6 +3,9 @@ import {
   toolPartsFromTrace,
   toolPartsFromToolsUsed,
   normalizeParts,
+  fencePartsFromContent,
+  withFenceParts,
+  fenceArtifactsForMessage,
 } from "../src/chat/parts.js";
 import { createChat, createMessage, normalizeChat } from "../src/chat/storage.js";
 
@@ -63,6 +66,21 @@ const siriOk =
   siriParts[1].name === "web_search" &&
   siriParts[1].ok === false;
 
+const fencedContent =
+  'Here:\n\n```places\n{"title":"Cafes","places":[{"name":"A"}]}\n```\n\n```map\n{"markers":[]}\n```\n';
+const fences = fencePartsFromContent(fencedContent);
+const fenceOk =
+  fences.length === 2 &&
+  fences[0].lang === "places" &&
+  fences[0].title === "Cafes" &&
+  fences[1].lang === "map";
+const merged = withFenceParts(parts, fencedContent);
+const mergedOk =
+  merged.filter((p) => p.type === "tool").length === 2 &&
+  merged.filter((p) => p.type === "fence").length === 2;
+const legacyMsg = createMessage("assistant", fencedContent);
+const legacyOk = fenceArtifactsForMessage(legacyMsg).length === 2;
+
 console.log({
   okShape,
   roundTrip,
@@ -70,8 +88,12 @@ console.log({
   packingHasContent,
   junkEmpty,
   siriOk,
+  fenceOk,
+  mergedOk,
+  legacyOk,
   parts,
   siriParts,
+  fences,
 });
 
 if (
@@ -81,7 +103,10 @@ if (
     packingIgnoresParts &&
     packingHasContent &&
     junkEmpty &&
-    siriOk
+    siriOk &&
+    fenceOk &&
+    mergedOk &&
+    legacyOk
   )
 ) {
   process.exit(1);

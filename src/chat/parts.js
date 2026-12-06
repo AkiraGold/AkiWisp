@@ -1,4 +1,5 @@
 const PREVIEW_CHARS = 160;
+const FENCE_RE = /```([^\n`]*)\n([\s\S]*?)```/g;
 
 function previewValue(value) {
   if (value == null) return "";
@@ -29,6 +30,20 @@ function parseArgs(raw) {
   }
 }
 
+function fenceTitle(lang, body) {
+  const trimmed = String(body || "").trim();
+  try {
+    const data = JSON.parse(trimmed);
+    if (data && typeof data === "object" && data.title != null) {
+      const title = String(data.title).trim();
+      if (title) return title.slice(0, 80);
+    }
+  } catch {
+    // not JSON — fall through
+  }
+  return lang || "fence";
+}
+
 export function normalizeParts(parts) {
   if (!Array.isArray(parts)) return [];
   const out = [];
@@ -46,6 +61,19 @@ export function normalizeParts(parts) {
           ? { resultPreview: String(part.resultPreview) }
           : {}),
         ...(typeof part.ok === "boolean" ? { ok: part.ok } : {}),
+      });
+      continue;
+    }
+    if (part.type === "fence") {
+      const lang = String(part.lang || "text").trim().toLowerCase() || "text";
+      const body = String(part.body || "");
+      if (!body.trim()) continue;
+      out.push({
+        type: "fence",
+        id: String(part.id || `fence-${lang}-${out.length}`),
+        lang,
+        title: String(part.title || fenceTitle(lang, body)).slice(0, 80),
+        body,
       });
       continue;
     }
@@ -110,4 +138,44 @@ export function toolPartsFromToolsUsed(tools = []) {
     }
   }
   return toolPartsFromTrace(entries);
+}
+
+export function fencePartsFromContent(content) {
+  const text = String(content || "");
+  const out = [];
+  let match;
+  FENCE_RE.lastIndex = 0;
+  while ((match = FENCE_RE.exec(text)) !== null) {
+    const lang =
+      String(match[1] || "")
+        .trim()
+        .split(/\s+/)[0]
+        .toLowerCase() || "text";
+    const body = String(match[2] || "").replace(/\n$/, "");
+    if (!body.trim()) continue;
+    out.push({
+      type: "fence",
+      id: `fence-${lang}-${out.length}`,
+      lang,
+      title: fenceTitle(lang, body),
+      body,
+    });
+  }
+  return normalizeParts(out);
+}
+
+export function withFenceParts(parts, content) {
+  const base = normalizeParts(parts).filter(
+    (part) => part.type === "tool" || part.type === "text"
+  );
+  return normalizeParts([...base, ...fencePartsFromContent(content)]);
+}
+
+/** Prefer stored fence parts; fall back to parsing content for older messages. */
+export function fenceArtifactsForMessage(message) {
+  const stored = normalizeParts(message?.parts).filter(
+    (part) => part.type === "fence"
+  );
+  if (stored.length) return stored;
+  return fencePartsFromContent(message?.content);
 }

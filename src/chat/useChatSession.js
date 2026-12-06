@@ -31,6 +31,7 @@ import {
   readLegacyLocalChats,
   readLegacyLocalMemory,
 } from "./storage";
+import { withFenceParts } from "./parts";
 import {
   formatFenceRepairPrompt,
   MAX_FENCE_RETRIES,
@@ -442,9 +443,10 @@ export function useChatSession({ onUsageChange } = {}) {
           }
 
           const messageUsage = toMessageUsage(completion.usage);
-          const messageParts = Array.isArray(completion.parts)
-            ? completion.parts
-            : [];
+          const messageParts = withFenceParts(
+            completion.parts,
+            completion.content
+          );
           const validation = validateRichFences(completion.content);
           const canRetry =
             !validation.ok && fenceAttempt < MAX_FENCE_RETRIES;

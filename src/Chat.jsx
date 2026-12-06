@@ -5,15 +5,16 @@ import {
   saveSidebarWidth,
 } from "./chat/storage";
 import { SIDEBAR_WIDTH } from "./chat/constants";
+import { fenceArtifactsForMessage } from "./chat/parts";
 import MarkdownMessage from "./MarkdownMessage";
 import { ChatUiActionsProvider } from "./markdown/chatUiActions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
-function ToolPartsStrip({ parts }) {
+function PartsStrip({ parts, fences, activeFenceId, onOpenFence }) {
   const tools = (parts || []).filter((part) => part?.type === "tool");
-  if (!tools.length) return null;
+  if (!tools.length && !fences?.length) return null;
   return (
     <div className="mb-2 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
       {tools.map((part) => (
@@ -30,7 +31,60 @@ function ToolPartsStrip({ parts }) {
           {part.ok === false ? " · fail" : ""}
         </span>
       ))}
+      {(fences || []).map((part) => (
+        <button
+          key={part.id}
+          type="button"
+          onClick={() => onOpenFence?.(part)}
+          className={`rounded border px-1.5 py-0.5 tabular-nums ${
+            activeFenceId === part.id
+              ? "border-foreground/40 bg-foreground/5 text-foreground"
+              : "border-border/70 bg-muted/40 hover:bg-muted"
+          }`}
+          title={part.title !== part.lang ? part.title : undefined}
+        >
+          {part.lang}
+        </button>
+      ))}
     </div>
+  );
+}
+
+function ArtifactPanel({ artifact, onClose }) {
+  if (!artifact) return null;
+  const fenced = `\`\`\`${artifact.lang}\n${artifact.body}\n\`\`\``;
+  return (
+    <aside
+      className="flex w-[min(22rem,42vw)] shrink-0 flex-col border-l bg-background"
+      aria-label="Artifact"
+    >
+      <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+        <div className="min-w-0">
+          <div className="truncate text-sm font-medium">{artifact.title}</div>
+          <div className="text-[11px] text-muted-foreground">{artifact.lang}</div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            className="rounded border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted"
+            onClick={() => navigator.clipboard?.writeText(artifact.body)}
+          >
+            Copy
+          </button>
+          <button
+            type="button"
+            className="rounded border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted"
+            onClick={onClose}
+            aria-label="Close artifact"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto p-3 text-sm">
+        <MarkdownMessage content={fenced} />
+      </div>
+    </aside>
   );
 }
 
@@ -74,8 +128,13 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
 
   const [sidebarWidth, setSidebarWidth] = useState(() => loadSidebarWidth());
   const [isResizing, setIsResizing] = useState(false);
+  const [artifact, setArtifact] = useState(null);
   const messagesEndRef = useRef(null);
   const renameInputRef = useRef(null);
+
+  useEffect(() => {
+    setArtifact(null);
+  }, [activeChat]);
 
   useEffect(() => {
     saveSidebarWidth(sidebarWidth);
@@ -268,6 +327,7 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
         }`}
       />
 
+      <div className="flex min-w-0 flex-1">
       <main className="flex-1 flex flex-col p-4 min-w-0">
         <Card className="flex-grow overflow-auto bg-muted/40">
           <CardContent className="pt-6 space-y-3">
@@ -299,6 +359,10 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
                   const isLastAssistant =
                     msg.role === "assistant" &&
                     index === activeMessages.length - 1;
+                  const fences =
+                    msg.role === "assistant" && !msg.streaming
+                      ? fenceArtifactsForMessage(msg)
+                      : [];
 
                   return (
                     <div
@@ -358,7 +422,18 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
                         </div>
                       </div>
                       {msg.role === "assistant" ? (
-                        <ToolPartsStrip parts={msg.parts} />
+                        <PartsStrip
+                          parts={msg.parts}
+                          fences={fences}
+                          activeFenceId={
+                            artifact?.messageId === msg.id
+                              ? artifact.part.id
+                              : null
+                          }
+                          onOpenFence={(part) =>
+                            setArtifact({ messageId: msg.id, part })
+                          }
+                        />
                       ) : null}
                       {msg.streaming && !msg.content ? (
                         <span className="inline-flex items-center gap-1 text-muted-foreground">
@@ -520,6 +595,11 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
           </>
         )}
       </main>
+      <ArtifactPanel
+        artifact={artifact?.part || null}
+        onClose={() => setArtifact(null)}
+      />
+      </div>
     </div>
   );
 };
