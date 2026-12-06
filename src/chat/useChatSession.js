@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   fetchChats,
   fetchMemoryEntries,
+  fetchModels,
   importLocalData,
   putChats,
 } from "./api";
+import { MODEL } from "./constants";
 import { getCompressionPlan } from "./compress";
 import { buildApiMessages } from "./context";
 import {
@@ -70,6 +72,8 @@ export function useChatSession({ onUsageChange } = {}) {
   );
 
   const [chats, setChats] = useState([]);
+  const [models, setModels] = useState([]);
+  const [defaultModelId, setDefaultModelId] = useState(MODEL);
   const [ready, setReady] = useState(false);
   const [bootError, setBootError] = useState(null);
   const [activeChat, setActiveChat] = useState(() => chatIdFromPath());
@@ -84,6 +88,13 @@ export function useChatSession({ onUsageChange } = {}) {
   const abortControllerRef = useRef(null);
   const chatsRef = useRef(chats);
   chatsRef.current = chats;
+  const defaultModelIdRef = useRef(defaultModelId);
+  defaultModelIdRef.current = defaultModelId;
+
+  const resolveModelId = useCallback(
+    (chat) => chat?.modelId || defaultModelIdRef.current || MODEL,
+    []
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -100,7 +111,20 @@ export function useChatSession({ onUsageChange } = {}) {
           clearLegacyLocalData();
         }
 
-        let nextChats = (await fetchChats()).map(normalizeChat).filter(Boolean);
+        const [{ models: nextModels, defaultModelId: catalogDefault }, rawChats] =
+          await Promise.all([fetchModels(), fetchChats()]);
+        const fallbackDefault =
+          catalogDefault ||
+          nextModels.find((model) => model.default)?.id ||
+          MODEL;
+
+        let nextChats = rawChats
+          .map(normalizeChat)
+          .filter(Boolean)
+          .map((chat) => ({
+            ...chat,
+            modelId: chat.modelId || fallbackDefault,
+          }));
         let entries = await fetchMemoryEntries();
 
         if (!entries.length && nextChats.length) {
@@ -111,6 +135,8 @@ export function useChatSession({ onUsageChange } = {}) {
         }
 
         if (cancelled) return;
+        setModels(nextModels);
+        setDefaultModelId(fallbackDefault);
         setChats(nextChats);
         const fromUrl = chatIdFromPath();
         if (fromUrl != null && nextChats.some((chat) => chat.id === fromUrl)) {
@@ -179,11 +205,27 @@ export function useChatSession({ onUsageChange } = {}) {
 
   const createNewChat = useCallback(() => {
     if (isSending) return;
-    const newChat = createChat(chatsRef.current.length);
+    const newChat = createChat(chatsRef.current.length, {
+      modelId: defaultModelIdRef.current || MODEL,
+    });
     setChats((prev) => [...prev, newChat]);
     setActiveChat(newChat.id);
     setChatPath(newChat.id);
   }, [isSending]);
+
+  const setActiveChatModel = useCallback(
+    (modelId) => {
+      if (!activeChat || isSending) return;
+      const nextId = String(modelId || "").trim();
+      if (!nextId) return;
+      setChats((prev) =>
+        prev.map((chat) =>
+          chat.id === activeChat ? { ...chat, modelId: nextId } : chat
+        )
+      );
+    },
+    [activeChat, isSending]
+  );
 
   const selectChat = useCallback(
     (id) => {
@@ -272,6 +314,7 @@ export function useChatSession({ onUsageChange } = {}) {
       const compressed = await compressConversationContext({
         previousSummary: compressionPlan.previousSummary,
         messages: compressionPlan.pending,
+        model: resolveModelId(chatAfterReply),
       });
       if (compressed.usage) reportUsage(compressed.usage);
       if (!compressed.summary) return;
@@ -304,7 +347,7 @@ export function useChatSession({ onUsageChange } = {}) {
           : prev
       );
     },
-    [reportUsage]
+    [reportUsage, resolveModelId]
   );
 
   const runAssistantStream = useCallback(
@@ -321,11 +364,13 @@ export function useChatSession({ onUsageChange } = {}) {
       const controller = new AbortController();
       abortControllerRef.current = controller;
       setIsSending(true);
+      const model = resolveModelId(currentChat);
 
       try {
         const [completion, titleResult] = await Promise.all([
           streamChatCompletion(request.messages, {
             signal: controller.signal,
+            model,
             onDelta: (_delta, full) => {
               setChats((prevChats) =>
                 prevChats.map((chat) =>
@@ -471,7 +516,7 @@ export function useChatSession({ onUsageChange } = {}) {
         setIsSending(false);
       }
     },
-    [maybeCompress, reportUsage]
+    [maybeCompress, reportUsage, resolveModelId]
   );
 
   const sendMessage = useCallback(
@@ -490,6 +535,7 @@ export function useChatSession({ onUsageChange } = {}) {
       const isFirstUserMessage =
         currentChat.messages.filter((m) => m.role !== "system").length === 0;
       const chatId = activeChat;
+      const model = resolveModelId(currentChat);
       const request = buildApiMessages(currentChat, userMessage);
 
       setContextMeta(request.contextMeta || null);
@@ -514,7 +560,7 @@ export function useChatSession({ onUsageChange } = {}) {
       );
 
       const titlePromise = isFirstUserMessage
-        ? generateChatTitle(trimmed)
+        ? generateChatTitle(trimmed, { model })
         : Promise.resolve(null);
 
       await runAssistantStream({
@@ -528,7 +574,7 @@ export function useChatSession({ onUsageChange } = {}) {
         titlePromise,
       });
     },
-    [activeChat, isSending, runAssistantStream]
+    [activeChat, isSending, resolveModelId, runAssistantStream]
   );
 
   const regenerateLastReply = useCallback(async () => {
@@ -592,6 +638,7 @@ export function useChatSession({ onUsageChange } = {}) {
 
   const activeChatRecord =
     chats.find((chat) => chat.id === activeChat) || null;
+  const activeModelId = resolveModelId(activeChatRecord);
   const activeMessages =
     activeChatRecord?.messages.filter((msg) => msg.role !== "system") ?? [];
   const canRegenerate =
@@ -602,10 +649,13 @@ export function useChatSession({ onUsageChange } = {}) {
 
   return {
     chats,
+    models,
+    defaultModelId,
     ready,
     bootError,
     activeChat,
     activeChatRecord,
+    activeModelId,
     activeMessages,
     userInput,
     setUserInput,
@@ -618,6 +668,7 @@ export function useChatSession({ onUsageChange } = {}) {
     renameDraft,
     setRenameDraft,
     createNewChat,
+    setActiveChatModel,
     selectChat,
     startRename,
     cancelRename,

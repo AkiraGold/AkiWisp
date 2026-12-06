@@ -4,6 +4,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
 } from "drizzle-orm/pg-core";
@@ -17,6 +18,65 @@ export const users = pgTable("users", {
     .notNull(),
 });
 
+export const credentials = pgTable("credentials", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  provider: text("provider").notNull(),
+  label: text("label").notNull(),
+  keyFingerprint: text("key_fingerprint").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
+export const quotaBuckets = pgTable("quota_buckets", {
+  id: text("id").primaryKey(),
+  credentialId: text("credential_id")
+    .notNull()
+    .references(() => credentials.id, { onDelete: "cascade" }),
+  scope: text("scope").notNull(),
+  label: text("label").notNull(),
+  rpd: integer("rpd"),
+  tpd: integer("tpd"),
+  tpm: integer("tpm"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
+export const modelGrants = pgTable("model_grants", {
+  id: text("id").primaryKey(),
+  credentialId: text("credential_id")
+    .notNull()
+    .references(() => credentials.id, { onDelete: "cascade" }),
+  bucketId: text("bucket_id")
+    .notNull()
+    .references(() => quotaBuckets.id, { onDelete: "cascade" }),
+  modelId: text("model_id").notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
+export const usageDaily = pgTable(
+  "usage_daily",
+  {
+    bucketId: text("bucket_id")
+      .notNull()
+      .references(() => quotaBuckets.id, { onDelete: "cascade" }),
+    day: text("day").notNull(),
+    tokens: integer("tokens").notNull().default(0),
+    requests: integer("requests").notNull().default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.bucketId, table.day] })]
+);
+
 export const chats = pgTable("chats", {
   id: bigint("id", { mode: "number" }).primaryKey(),
   userId: text("user_id")
@@ -24,6 +84,7 @@ export const chats = pgTable("chats", {
     .references(() => users.id),
   title: text("title").notNull(),
   titleLocked: boolean("title_locked").notNull().default(false),
+  modelId: text("model_id"),
   summary: text("summary").notNull().default(""),
   omittedCount: integer("omitted_count").notNull().default(0),
   compressedSummary: text("compressed_summary").notNull().default(""),
@@ -65,14 +126,4 @@ export const memoryEntries = pgTable("memory_entries", {
   text: text("text").notNull(),
   terms: jsonb("terms").notNull().default([]),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
-});
-
-export const apiUsage = pgTable("api_usage", {
-  keyFingerprint: text("key_fingerprint").primaryKey(),
-  day: text("day").notNull(),
-  tokens: integer("tokens").notNull().default(0),
-  requests: integer("requests").notNull().default(0),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
 });

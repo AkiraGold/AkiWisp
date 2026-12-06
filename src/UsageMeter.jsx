@@ -48,15 +48,15 @@ export default function UsageMeter({ usage }) {
         max={usage.dailyRequestLimit}
         hint={
           usage.resetRequests
-            ? `Shared API-key counter. Groq window resets in ${usage.resetRequests}`
-            : "Shared across browsers for this API key (UTC day)"
+            ? `${usage.modelId || "Selected model"} · Groq window resets in ${usage.resetRequests}`
+            : `${usage.modelId || "Selected model"} · requests this UTC day`
         }
       />
       <Meter
         label="Tokens / day"
         used={usage.dailyTokens}
         max={usage.dailyTokenLimit}
-        hint="Shared across browsers for this API key against free-tier TPD (200k, UTC day)."
+        hint={`${usage.modelId || "Selected model"} · tokens this UTC day`}
       />
       {tpmUsed != null && (
         <Meter

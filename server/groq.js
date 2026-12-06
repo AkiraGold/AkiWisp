@@ -1,29 +1,24 @@
+import { requireGroqKey } from "./credentials.js";
+import { getDefaultGroqModelId } from "./models/groqCatalog.js";
+
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
-const MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-20b";
 
-export function requireGroqKey() {
-  const key = process.env.GROQ_API_KEY || process.env.VITE_GROQ_API_KEY;
-  if (!key) {
-    throw new Error(
-      "Missing GROQ_API_KEY. Add it to .env and restart the API server."
-    );
-  }
-  return key;
+export { requireGroqKey };
+
+export function getModel(modelId) {
+  return modelId || process.env.GROQ_MODEL || getDefaultGroqModelId();
 }
 
-export function getModel() {
-  return MODEL;
-}
-
-export async function groqChatCompletion(body, { signal } = {}) {
+export async function groqChatCompletion(body, { signal, model } = {}) {
   const key = requireGroqKey();
+  const modelId = getModel(model || body.model);
   const response = await fetch(GROQ_URL, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${key}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ model: MODEL, ...body }),
+    body: JSON.stringify({ ...body, model: modelId }),
     signal,
   });
 
@@ -37,11 +32,12 @@ export async function groqChatCompletion(body, { signal } = {}) {
     throw error;
   }
 
-  return { data, headers: response.headers };
+  return { data, headers: response.headers, modelId };
 }
 
-export async function groqChatCompletionStream(body, { signal } = {}) {
+export async function groqChatCompletionStream(body, { signal, model } = {}) {
   const key = requireGroqKey();
+  const modelId = getModel(model || body.model);
   const response = await fetch(GROQ_URL, {
     method: "POST",
     headers: {
@@ -49,10 +45,10 @@ export async function groqChatCompletionStream(body, { signal } = {}) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: MODEL,
       stream: true,
       stream_options: { include_usage: true },
       ...body,
+      model: modelId,
     }),
     signal,
   });

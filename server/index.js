@@ -9,7 +9,9 @@ import {
   replaceMemoryEntries,
 } from "./chatStore.js";
 import { handleChatCompletions } from "./completions.js";
+import { listEnabledModels } from "./credentials.js";
 import { getCurrentDateTime } from "./datetime.js";
+import { getDefaultGroqModelId } from "./models/groqCatalog.js";
 import { getUsageSnapshot } from "./usage.js";
 import { LOCAL_USER_ID } from "./user.js";
 
@@ -39,8 +41,17 @@ app.get("/api/health", (c) =>
   })
 );
 
+app.get("/api/models", async (c) => {
+  const models = await listEnabledModels();
+  return c.json({
+    models,
+    defaultModelId: getDefaultGroqModelId(),
+  });
+});
+
 app.get("/api/usage", async (c) => {
-  const usage = await getUsageSnapshot();
+  const model = c.req.query("model") || null;
+  const usage = await getUsageSnapshot(model);
   return c.json({ usage });
 });
 

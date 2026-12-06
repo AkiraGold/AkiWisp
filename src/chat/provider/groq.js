@@ -11,11 +11,12 @@ export class RequestCanceledError extends Error {
   }
 }
 
-export async function getStoredUsageSnapshot() {
+export async function getStoredUsageSnapshot(modelId = null) {
   try {
-    return await fetchUsage();
+    return await fetchUsage(modelId);
   } catch {
     return {
+      modelId: modelId || MODEL,
       lastRequestTokens: 0,
       promptTokens: 0,
       completionTokens: 0,
@@ -44,14 +45,14 @@ export function getErrorMessage(error) {
   );
 }
 
-async function postChat(messages, extras = {}, { signal } = {}) {
+async function postChat(messages, extras = {}, { signal, model } = {}) {
   const response = await fetch(API_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: MODEL,
+      model: model || MODEL,
       messages,
       enable_tools: false,
       ...extras,
@@ -75,13 +76,13 @@ async function postChat(messages, extras = {}, { signal } = {}) {
   };
 }
 
-export async function fetchChatCompletion(messages, { signal } = {}) {
-  return postChat(messages, {}, { signal });
+export async function fetchChatCompletion(messages, { signal, model } = {}) {
+  return postChat(messages, {}, { signal, model });
 }
 
 export async function streamChatCompletion(
   messages,
-  { signal, onDelta } = {}
+  { signal, onDelta, model } = {}
 ) {
   let response;
   try {
@@ -91,7 +92,7 @@ export async function streamChatCompletion(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: MODEL,
+        model: model || MODEL,
         messages,
         stream: true,
         enable_tools: true,
@@ -206,7 +207,7 @@ function fallbackTitle(firstMessage) {
   return cleaned.length > 42 ? `${cleaned.slice(0, 42)}…` : cleaned;
 }
 
-export async function generateChatTitle(firstMessage) {
+export async function generateChatTitle(firstMessage, { model } = {}) {
   try {
     const { content, usage } = await postChat(
       [
@@ -217,7 +218,8 @@ export async function generateChatTitle(firstMessage) {
         },
         { role: "user", content: firstMessage },
       ],
-      { max_tokens: 256, temperature: 0.3 }
+      { max_tokens: 256, temperature: 0.3 },
+      { model }
     );
 
     const title = (content || "")
@@ -237,6 +239,7 @@ export async function generateChatTitle(firstMessage) {
 export async function compressConversationContext({
   previousSummary = "",
   messages = [],
+  model,
 } = {}) {
   const transcript = messages
     .filter(
@@ -264,7 +267,8 @@ export async function compressConversationContext({
             : `Conversation to compress:\n${transcript}`,
         },
       ],
-      { max_tokens: 420, temperature: 0.2 }
+      { max_tokens: 420, temperature: 0.2 },
+      { model }
     );
 
     const summary = (content || "").trim();

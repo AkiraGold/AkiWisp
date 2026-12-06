@@ -1,28 +1,11 @@
-import { createHash } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { resolveModelGrant } from "./credentials.js";
 import { db } from "./db.js";
-import { apiUsage } from "./schema.js";
-
-export const FREE_TPD = 200_000;
-export const FREE_RPD = 1_000;
-export const FREE_TPM = 8_000;
-
-function requireGroqKey() {
-  const key = process.env.GROQ_API_KEY || process.env.VITE_GROQ_API_KEY;
-  if (!key) {
-    throw new Error(
-      "Missing GROQ_API_KEY. Add it to .env and restart the API server."
-    );
-  }
-  return key;
-}
+import { getDefaultGroqModelId } from "./models/groqCatalog.js";
+import { quotaBuckets, usageDaily } from "./schema.js";
 
 export function utcDayKey(date = new Date()) {
   return date.toISOString().slice(0, 10);
-}
-
-export function apiKeyFingerprint(rawKey = requireGroqKey()) {
-  return createHash("sha256").update(String(rawKey)).digest("hex").slice(0, 24);
 }
 
 function headerMap(headers) {
@@ -55,109 +38,116 @@ export function parseRateLimit(headers = null) {
   };
 }
 
-async function loadOrResetRow(fingerprint, day) {
+async function loadOrResetBucketDay(bucketId, day) {
   const existing = await db
     .select()
-    .from(apiUsage)
-    .where(eq(apiUsage.keyFingerprint, fingerprint))
+    .from(usageDaily)
+    .where(and(eq(usageDaily.bucketId, bucketId), eq(usageDaily.day, day)))
     .limit(1);
 
-  if (!existing.length) {
-    const row = {
-      keyFingerprint: fingerprint,
-      day,
-      tokens: 0,
-      requests: 0,
-      updatedAt: new Date(),
-    };
-    await db.insert(apiUsage).values(row);
-    return row;
-  }
+  if (existing.length) return existing[0];
 
-  const row = existing[0];
-  if (row.day !== day) {
-    const reset = {
-      keyFingerprint: fingerprint,
-      day,
-      tokens: 0,
-      requests: 0,
-      updatedAt: new Date(),
-    };
-    await db
-      .update(apiUsage)
-      .set(reset)
-      .where(eq(apiUsage.keyFingerprint, fingerprint));
-    return reset;
-  }
-
+  const row = {
+    bucketId,
+    day,
+    tokens: 0,
+    requests: 0,
+    updatedAt: new Date(),
+  };
+  await db.insert(usageDaily).values(row);
   return row;
 }
 
-export async function recordApiUsage({
-  tokens = 0,
-  requests = 1,
-  headers = null,
-} = {}) {
-  const fingerprint = apiKeyFingerprint();
-  const day = utcDayKey();
-  const current = await loadOrResetRow(fingerprint, day);
-  const next = {
-    keyFingerprint: fingerprint,
-    day,
-    tokens: Number(current.tokens) + (Number(tokens) || 0),
-    requests: Number(current.requests) + (Number(requests) || 0),
-    updatedAt: new Date(),
-  };
-  await db
-    .update(apiUsage)
-    .set(next)
-    .where(eq(apiUsage.keyFingerprint, fingerprint));
-
-  return buildUsageSnapshot(next, headers, {
-    lastRequestTokens: Number(tokens) || 0,
-  });
-}
-
-export async function getUsageSnapshot(headers = null) {
-  let fingerprint;
-  try {
-    fingerprint = apiKeyFingerprint();
-  } catch {
-    return buildUsageSnapshot(
-      { day: utcDayKey(), tokens: 0, requests: 0 },
-      headers
-    );
-  }
-  const row = await loadOrResetRow(fingerprint, utcDayKey());
-  return buildUsageSnapshot(row, headers);
-}
-
-function buildUsageSnapshot(row, headers = null, extras = {}) {
+function buildUsageSnapshot(row, bucket, headers = null, extras = {}) {
   const rateLimit = parseRateLimit(headers);
-  const dailyTokens = Number(row.tokens) || 0;
-  const dailyRequests = Number(row.requests) || 0;
-
   return {
-    keyFingerprint: row.keyFingerprint || null,
+    modelId: extras.modelId || null,
+    bucketId: row.bucketId || bucket?.id || null,
     day: row.day || utcDayKey(),
     lastRequestTokens: extras.lastRequestTokens ?? 0,
     promptTokens: extras.promptTokens ?? 0,
     completionTokens: extras.completionTokens ?? 0,
-    dailyTokens,
-    dailyTokenLimit: FREE_TPD,
-    dailyRequests,
-    dailyRequestLimit: rateLimit.limitRequests ?? FREE_RPD,
+    dailyTokens: Number(row.tokens) || 0,
+    dailyTokenLimit: bucket?.tpd ?? 200_000,
+    dailyRequests: Number(row.requests) || 0,
+    dailyRequestLimit: rateLimit.limitRequests ?? bucket?.rpd ?? 1_000,
     remainingRequests: rateLimit.remainingRequests,
-    tokensPerMinuteLimit: rateLimit.limitTokensPerMinute ?? FREE_TPM,
+    tokensPerMinuteLimit: rateLimit.limitTokensPerMinute ?? bucket?.tpm ?? 8_000,
     remainingTokensPerMinute: rateLimit.remainingTokensPerMinute,
     resetRequests: rateLimit.resetRequests,
     resetTokens: rateLimit.resetTokens,
   };
 }
 
-export async function recordFromGroqUsage(usage = {}, headers = null) {
+export async function getUsageSnapshot(modelId = null, headers = null) {
+  try {
+    const grant = await resolveModelGrant(modelId || getDefaultGroqModelId());
+    const bucketRows = await db
+      .select()
+      .from(quotaBuckets)
+      .where(eq(quotaBuckets.id, grant.bucketId))
+      .limit(1);
+    const bucket = bucketRows[0] || {
+      id: grant.bucketId,
+      rpd: grant.rpd,
+      tpd: grant.tpd,
+      tpm: grant.tpm,
+    };
+    const row = await loadOrResetBucketDay(grant.bucketId, utcDayKey());
+    return buildUsageSnapshot(row, bucket, headers, { modelId: grant.modelId });
+  } catch {
+    return buildUsageSnapshot(
+      { day: utcDayKey(), tokens: 0, requests: 0 },
+      { tpd: 200_000, rpd: 1_000, tpm: 8_000 },
+      headers,
+      { modelId: modelId || getDefaultGroqModelId() }
+    );
+  }
+}
+
+export async function recordApiUsage({
+  modelId,
+  tokens = 0,
+  requests = 1,
+  headers = null,
+} = {}) {
+  const grant = await resolveModelGrant(modelId);
+  const day = utcDayKey();
+  const current = await loadOrResetBucketDay(grant.bucketId, day);
+  const next = {
+    bucketId: grant.bucketId,
+    day,
+    tokens: Number(current.tokens) + (Number(tokens) || 0),
+    requests: Number(current.requests) + (Number(requests) || 0),
+    updatedAt: new Date(),
+  };
+  await db
+    .update(usageDaily)
+    .set(next)
+    .where(
+      and(eq(usageDaily.bucketId, grant.bucketId), eq(usageDaily.day, day))
+    );
+
+  const bucket = {
+    id: grant.bucketId,
+    rpd: grant.rpd,
+    tpd: grant.tpd,
+    tpm: grant.tpm,
+  };
+  return buildUsageSnapshot(next, bucket, headers, {
+    modelId: grant.modelId,
+    lastRequestTokens: Number(tokens) || 0,
+  });
+}
+
+export async function recordFromGroqUsage(
+  usage = {},
+  headers = null,
+  modelId = null
+) {
   const totalTokens = Number(usage.total_tokens) || 0;
   const snapshot = await recordApiUsage({
+    modelId,
     tokens: totalTokens,
     requests: 1,
     headers,

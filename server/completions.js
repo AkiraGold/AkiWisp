@@ -1,3 +1,4 @@
+import { resolveModelGrant } from "./credentials.js";
 import { injectDateTimeIntoMessages } from "./datetime.js";
 import {
   getModel,
@@ -5,6 +6,7 @@ import {
   groqChatCompletionStream,
   headerMap,
 } from "./groq.js";
+import { GROQ_PROVIDER, modelSupportsTools } from "./models/groqCatalog.js";
 import { TOOL_DEFINITIONS, executeToolCall } from "./tools/index.js";
 import { getUsageSnapshot, recordFromGroqUsage } from "./usage.js";
 
@@ -14,7 +16,7 @@ function sseWrite(controller, encoder, payload) {
   controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
 }
 
-async function runToolRounds(messages, { signal, enableTools }) {
+async function runToolRounds(messages, { signal, enableTools, modelId }) {
   let working = [...messages];
   let lastUsage = null;
   let lastHeaders = null;
@@ -40,12 +42,12 @@ async function runToolRounds(messages, { signal, enableTools }) {
         tool_choice: "auto",
         temperature: 0.2,
       },
-      { signal }
+      { signal, model: modelId }
     );
 
     lastUsage = data.usage || lastUsage;
     lastHeaders = headers;
-    appUsage = await recordFromGroqUsage(data.usage || {}, headers);
+    appUsage = await recordFromGroqUsage(data.usage || {}, headers, modelId);
 
     const message = data.choices?.[0]?.message;
     if (!message) break;
@@ -146,7 +148,35 @@ export async function handleChatCompletions(c) {
     return c.json({ error: { message: "messages required" } }, 400);
   }
 
-  const enableTools = body.enable_tools !== false && body.stream === true;
+  let grant;
+  try {
+    grant = await resolveModelGrant(body.model);
+  } catch (error) {
+    return c.json(
+      { error: { message: error?.message || "Invalid model" } },
+      error?.status || 400
+    );
+  }
+
+  if (grant.provider === "local_siri") {
+    return c.json(
+      { error: { message: "Siri bridge offline", code: "bridge_offline" } },
+      503
+    );
+  }
+
+  if (grant.provider !== GROQ_PROVIDER) {
+    return c.json(
+      { error: { message: `Unsupported provider: ${grant.provider}` } },
+      400
+    );
+  }
+
+  const modelId = grant.modelId;
+  const enableTools =
+    body.enable_tools !== false &&
+    body.stream === true &&
+    modelSupportsTools(modelId);
   const wantStream = Boolean(body.stream);
   const messages = injectDateTimeIntoMessages(incoming);
   const signal = c.req.raw.signal;
@@ -159,13 +189,17 @@ export async function handleChatCompletions(c) {
           max_tokens: body.max_tokens,
           temperature: body.temperature,
         },
-        { signal }
+        { signal, model: modelId }
       );
-      const appUsage = await recordFromGroqUsage(data.usage || {}, headers);
+      const appUsage = await recordFromGroqUsage(
+        data.usage || {},
+        headers,
+        modelId
+      );
       return c.json(
         {
           ...data,
-          model: data.model || getModel(),
+          model: data.model || getModel(modelId),
           app_usage: appUsage,
         },
         200,
@@ -184,6 +218,7 @@ export async function handleChatCompletions(c) {
           const toolPass = await runToolRounds(messages, {
             signal,
             enableTools,
+            modelId,
           });
 
           if (toolPass.trace.length) {
@@ -207,7 +242,7 @@ export async function handleChatCompletions(c) {
             }
             const appUsage =
               toolPass.appUsage ||
-              (await getUsageSnapshot(toolPass.headers));
+              (await getUsageSnapshot(modelId, toolPass.headers));
             sseWrite(controller, encoder, {
               type: "app_usage",
               usage: appUsage,
@@ -224,7 +259,7 @@ export async function handleChatCompletions(c) {
               temperature: body.temperature,
               max_tokens: body.max_tokens,
             },
-            { signal }
+            { signal, model: modelId }
           );
 
           const usagePayload = await consumeGroqSseAndForward(
@@ -234,7 +269,8 @@ export async function handleChatCompletions(c) {
           );
           const appUsage = await recordFromGroqUsage(
             usagePayload || {},
-            response.headers
+            response.headers,
+            modelId
           );
           sseWrite(controller, encoder, {
             type: "app_usage",

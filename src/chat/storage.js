@@ -64,6 +64,10 @@ export function normalizeChat(chat, index = 0) {
     id: Number(chat.id) || Date.now() + index,
     title: typeof chat.title === "string" && chat.title.trim() ? chat.title : `Chat ${index + 1}`,
     titleLocked: Boolean(chat.titleLocked),
+    modelId:
+      typeof chat.modelId === "string" && chat.modelId.trim()
+        ? chat.modelId.trim()
+        : null,
     memory: normalizeMemory(chat.memory),
     messages,
   };
@@ -95,11 +99,12 @@ export function saveSidebarWidth(width) {
   localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(width));
 }
 
-export function createChat(index = 0) {
+export function createChat(index = 0, { modelId = null } = {}) {
   return {
     id: Date.now(),
     title: `Chat ${index + 1}`,
     titleLocked: false,
+    modelId: modelId || null,
     memory: normalizeMemory(),
     messages: [createMessage("system", DEFAULT_SYSTEM_PROMPT)],
   };

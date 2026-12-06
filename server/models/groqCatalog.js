@@ -1,0 +1,57 @@
+export const GROQ_PROVIDER = "groq";
+export const LOCAL_SIRI_PROVIDER = "local_siri";
+
+export const GROQ_DEFAULT_MODEL_ID = "openai/gpt-oss-20b";
+
+export const GROQ_MODELS = [
+  {
+    id: "openai/gpt-oss-20b",
+    label: "GPT-OSS 20B",
+    default: true,
+    tools: true,
+    rpd: 1_000,
+    tpd: 200_000,
+    tpm: 8_000,
+  },
+  {
+    id: "openai/gpt-oss-120b",
+    label: "GPT-OSS 120B",
+    default: false,
+    tools: true,
+    rpd: 1_000,
+    tpd: 200_000,
+    tpm: 8_000,
+  },
+  {
+    id: "qwen/qwen3.8-27b",
+    label: "Qwen3.8 27B",
+    default: false,
+    tools: true,
+    rpd: 1_000,
+    tpd: 200_000,
+    tpm: 8_000,
+  },
+  {
+    id: "allam-2-7b",
+    label: "ALLaM 2 7B",
+    default: false,
+    tools: false,
+    rpd: 1_440,
+    tpd: 500_000,
+    tpm: 30_000,
+  },
+];
+
+export function modelSupportsTools(modelId) {
+  return getGroqModel(modelId)?.tools !== false;
+}
+
+export function getGroqModel(modelId) {
+  return GROQ_MODELS.find((model) => model.id === modelId) || null;
+}
+
+export function getDefaultGroqModelId() {
+  return (
+    GROQ_MODELS.find((model) => model.default)?.id || GROQ_DEFAULT_MODEL_ID
+  );
+}

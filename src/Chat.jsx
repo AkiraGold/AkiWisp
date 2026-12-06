@@ -10,12 +10,14 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
-const ChatApp = ({ onUsageChange }) => {
+const ChatApp = ({ onUsageChange, onModelChange }) => {
   const {
     chats,
+    models,
     ready,
     bootError,
     activeChat,
+    activeModelId,
     activeMessages,
     userInput,
     setUserInput,
@@ -28,6 +30,7 @@ const ChatApp = ({ onUsageChange }) => {
     renameDraft,
     setRenameDraft,
     createNewChat,
+    setActiveChatModel,
     selectChat,
     startRename,
     cancelRename,
@@ -39,6 +42,11 @@ const ChatApp = ({ onUsageChange }) => {
     regenerateLastReply,
     canRegenerate,
   } = useChatSession({ onUsageChange });
+
+  useEffect(() => {
+    if (!activeModelId) return;
+    onModelChange?.(activeModelId);
+  }, [activeModelId, onModelChange]);
 
   const [sidebarWidth, setSidebarWidth] = useState(() => loadSidebarWidth());
   const [isResizing, setIsResizing] = useState(false);
@@ -327,6 +335,21 @@ const ChatApp = ({ onUsageChange }) => {
               >
                 {showContextPreview ? "Hide context" : "Show context"}
               </button>
+              {models.length > 0 ? (
+                <select
+                  value={activeModelId || ""}
+                  onChange={(e) => setActiveChatModel(e.target.value)}
+                  disabled={isSending}
+                  className="rounded border bg-background px-2 py-1 text-xs text-foreground disabled:opacity-50"
+                  aria-label="Chat model"
+                >
+                  {models.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {model.label}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               {canRegenerate && (
                 <button
                   type="button"

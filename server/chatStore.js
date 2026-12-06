@@ -1,5 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import { db } from "./db.js";
+import { getDefaultGroqModelId } from "./models/groqCatalog.js";
 import { chats, memoryEntries, messages } from "./schema.js";
 import { LOCAL_USER_ID } from "./user.js";
 
@@ -8,6 +9,7 @@ function chatRowToClient(chat, chatMessages) {
     id: Number(chat.id),
     title: chat.title,
     titleLocked: chat.titleLocked,
+    modelId: chat.modelId || getDefaultGroqModelId(),
     memory: {
       summary: chat.summary || "",
       omittedCount: chat.omittedCount || 0,
@@ -69,6 +71,7 @@ export async function replaceAllChats(nextChats = []) {
         userId: LOCAL_USER_ID,
         title: chat.title || "New chat",
         titleLocked: Boolean(chat.titleLocked),
+        modelId: chat.modelId || null,
         summary: memory.summary || "",
         omittedCount: Number(memory.omittedCount) || 0,
         compressedSummary: memory.compressedSummary || "",
