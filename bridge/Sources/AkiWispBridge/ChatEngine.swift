@@ -36,7 +36,7 @@ enum ChatEngine {
     var content = try await respondOnce(messages: messages, enableTools: enableTools)
     var names = ToolRuntime.invocations.map(\.name)
 
-    if enableTools && names.isEmpty {
+    if enableTools && names.isEmpty && shouldNudgeForTools(messages) {
       ToolRuntime.resetInvocations()
       var nudged = messages
       nudged.append(
@@ -45,16 +45,18 @@ enum ChatEngine {
           content:
             "You answered without calling any tool. " +
             "If the latest user message needs real-world data and a registered tool applies " +
-            "(places/listings → search_places; web facts → web_search; etc.), call it now and answer from the result. " +
-            "If the message is chitchat, thanks, or otherwise needs no tool, keep a normal short reply — do not reuse an earlier place listing."
+            "(explicit place/business listings → search_places; web facts → web_search; etc.), call it now and answer from the result. " +
+            "If the message is chitchat, a refusal of place lookup, thanks, or otherwise needs no tool, keep a normal short reply — do not reuse an earlier place listing."
         )
       )
       content = try await respondOnce(messages: nudged, enableTools: true)
       names = ToolRuntime.invocations.map(\.name)
     }
 
-    // Model JSON for places/map is often invalid — always prefer tool-built fences.
-    if enableTools && names.contains("search_places"),
+    let placeQuery = looksLikePlaceQuery(lastUserText(messages))
+
+    // On-device JSON for places/map is often invalid — prefer tool-built fences.
+    if enableTools && placeQuery && names.contains("search_places"),
        let fences = placesFencesFromTools()
     {
       let prose = stripFenceBlocks(
@@ -63,9 +65,60 @@ enum ChatEngine {
       )
       .trimmingCharacters(in: .whitespacesAndNewlines)
       content = prose.isEmpty ? fences : prose + "\n\n" + fences
+    } else if !placeQuery {
+      content = stripFenceBlocks(
+        content,
+        languages: ["places", "place", "map", "nav"]
+      )
+      .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     return ChatEngineResult(content: content, toolNames: names)
+  }
+
+  private static func lastUserText(_ messages: [ChatMessage]) -> String {
+    messages.last(where: { $0.role == "user" })?.content?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+  }
+
+  private static func looksLikePlaceQuery(_ raw: String) -> Bool {
+    let text = raw.lowercased()
+    if text.isEmpty { return false }
+    if text.range(
+      of: #"\b(not|n't|never|don'?t)\b[\s\S]{0,48}\b(look(ing)?\s*up|search(ing)?)\b[\s\S]{0,24}\b(places?|locations?|map)\b"#,
+      options: .regularExpression
+    ) != nil {
+      return false
+    }
+    let patterns = [
+      #"\b(restaurants?|shops?|stores?|cafes?|nearby|nearest|map(?:\s*pin)?s?|search_places)\b"#,
+      #"\b(?:places?|locations?)\s+(?:near|nearby|around|in|of|for)\b"#,
+      #"\bwhere (?:is|are|can i find)\b"#,
+      #"\bfind\b(?![\s\S]{0,48}\b(?:bug|error|errors|function|file|code|line)\b).{0,60}\bin\b"#,
+      #"\b(subways?|mcdonald'?s?|starbucks|lidl|albert|tesco)\b"#,
+    ]
+    return patterns.contains { text.range(of: $0, options: .regularExpression) != nil }
+  }
+
+  private static func shouldNudgeForTools(_ messages: [ChatMessage]) -> Bool {
+    let lastUser = lastUserText(messages)
+    guard !lastUser.isEmpty else { return false }
+    let text = lastUser.lowercased()
+    if text.range(
+      of: #"\b(not|n't|never|don'?t)\b[\s\S]{0,48}\b(look(ing)?\s*up|search(ing)?)\b[\s\S]{0,24}\b(places?|locations?|map)\b"#,
+      options: .regularExpression
+    ) != nil {
+      return false
+    }
+    if text.count <= 80,
+       text.range(
+        of: #"\b(thanks|thank you|ok|okay|got it|cool|great|never ?mind|nm|m+r+o*w+|nya+|meow)\b"#,
+        options: .regularExpression
+       ) != nil
+    {
+      return false
+    }
+    return true
   }
 
   private static func stripFenceBlocks(_ text: String, languages: Set<String>) -> String {
@@ -152,16 +205,28 @@ enum ChatEngine {
     enableTools: Bool
   ) async throws -> String {
     let (instructions, prompt) = splitPrompt(messages, enableTools: enableTools)
-    let session = makeSession(instructions: instructions, enableTools: enableTools)
+    let session = makeSession(
+      instructions: instructions,
+      enableTools: enableTools,
+      messages: messages
+    )
     let response = try await session.respond(to: prompt)
     return response.content
   }
 
   private static func makeSession(
     instructions: String?,
-    enableTools: Bool
+    enableTools: Bool,
+    messages: [ChatMessage] = []
   ) -> LanguageModelSession {
-    let tools = enableTools ? AkiTools.all : []
+    let tools: [any Tool]
+    if !enableTools {
+      tools = []
+    } else if looksLikePlaceQuery(lastUserText(messages)) {
+      tools = AkiTools.all
+    } else {
+      tools = AkiTools.withoutPlaces
+    }
     if let instructions, !instructions.isEmpty {
       return LanguageModelSession(tools: tools, instructions: instructions)
     }

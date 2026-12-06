@@ -58,7 +58,9 @@
     "db:down": "docker compose down",
     "setup": "bun run db:up && bun run db:migrate && bun run db:seed",
     "test:memory": "bun scripts/test-memory-facts.mjs",
-    "test:cross-chat": "bun scripts/test-cross-chat-memory.mjs"
+    "test:cross-chat": "bun scripts/test-cross-chat-memory.mjs",
+    "test:pack": "bun scripts/test-pack-limits.mjs",
+    "test:pack-live": "bun scripts/test-pack-live.mjs"
   },
   "browserslist": {
     "production": [

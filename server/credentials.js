@@ -261,6 +261,8 @@ export async function listEnabledModels() {
           rpd: row.rpd,
           tpd: row.tpd,
           tpm: row.tpm,
+          packTokens: meta?.packTokens ?? null,
+          packMessages: meta?.packMessages ?? null,
         },
         ...(row.modelId === LOCAL_SIRI_MODEL_ID
           ? {

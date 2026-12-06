@@ -32,13 +32,26 @@ function packHasStickyFence(pack, assistantText) {
 function looksLikeSkillFollowUp(userText) {
   const text = String(userText || "").trim();
   if (!text || text.length > 160) return false;
-  return /\b(those|them|these|that one|the first|the second|the third|more|another|else|also|same|map|pins?|directions?|navigate|hours?|phone|call|website|open|closer|nearer|how far|which one)\b/i.test(
+  return /\b(those|them|these|that one|the first|the second|the third|another|same|map|pins?|directions?|navigate|hours?|website|closer|nearer|how far|which one)\b/i.test(
+    text
+  );
+}
+
+function declinesPlaceLookup(userText) {
+  const text = String(userText || "");
+  return /\b(?:not|n'?t|never|stop|don'?t)\b[\s\S]{0,48}\b(?:look(?:ing)?\s*up|search(?:ing)?|find(?:ing)?)\b[\s\S]{0,24}\b(?:places?|locations?|map)\b/i.test(
     text
   );
 }
 
 function packTriggered(pack, userText) {
   const text = String(userText || "");
+  if (
+    (pack.id === "places" || pack.id === "nav") &&
+    declinesPlaceLookup(text)
+  ) {
+    return false;
+  }
   return (pack.triggers || []).some((re) => re.test(text));
 }
 
@@ -51,7 +64,9 @@ export function selectSkills(userText, { modelId = null, messages = [] } = {}) {
   const assistantText = lastAssistantContent(messages);
   const matched = [];
 
+  const declinePlaces = declinesPlaceLookup(userText);
   for (const pack of SKILL_PACKS) {
+    if (declinePlaces && (pack.id === "places" || pack.id === "nav")) continue;
     const sticky =
       packHasStickyFence(pack, assistantText) &&
       looksLikeSkillFollowUp(userText);

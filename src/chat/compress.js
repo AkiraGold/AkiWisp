@@ -1,4 +1,4 @@
-import { CONTEXT_LIMITS } from "./constants";
+import { contextLimitsFor } from "./modelLimits";
 
 export function estimateTokens(text) {
   if (!text) return 0;
@@ -14,8 +14,9 @@ function isConversationMessage(message) {
 }
 
 export function getCompressionPlan(chat) {
+  const limits = contextLimitsFor(chat?.modelId);
   const conversation = (chat.messages || []).filter(isConversationMessage);
-  const keepRecent = CONTEXT_LIMITS.maxMessages;
+  const keepRecent = limits.maxMessages;
   const compressible = conversation.slice(
     0,
     Math.max(0, conversation.length - keepRecent)
@@ -43,7 +44,7 @@ export function getCompressionPlan(chat) {
   return {
     shouldCompress:
       pending.length >= 2 &&
-      pendingTokens >= CONTEXT_LIMITS.compressionMilestoneTokens,
+      pendingTokens >= limits.compressionMilestoneTokens,
     pending,
     previousSummary,
     pendingTokens,

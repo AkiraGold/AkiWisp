@@ -2,7 +2,13 @@ export const placesSkill = {
   id: "places",
   fence: "places",
   triggers: [
-    /\b(places?|locations?|restaurants?|shops?|stores?|cafes?|nearby|nearest|map(?:\s*pin)?s?|search_places|where (?:is|are)|find .+ in)\b/i,
+    /\b(restaurants?|shops?|stores?|cafes?|nearby|nearest|map(?:\s*pin)?s?|search_places)\b/i,
+    // Bare "places"/"locations" also matches "not looking up places".
+    /\b(?:places?|locations?)\s+(?:near|nearby|around|in|of|for)\b/i,
+    /\bwhere (?:is|are)\b.{0,80}\b(?:located|address|near|nearby|around|open|in)\b/i,
+    /\bfind (?:me )?(?:a |the |some )?(?:nearby )?(?:restaurant|shop|cafe|store|place|location)s?\b/i,
+    // Negative lookahead skips "find the bug in …".
+    /\bfind\b(?![\s\S]{0,48}\b(?:bug|error|errors|function|file|code|line)\b).{0,60}\bin\b/i,
     /\b(subways?|mcdonald'?s?|starbucks|lidl|albert|tesco)\b/i,
   ],
   body:

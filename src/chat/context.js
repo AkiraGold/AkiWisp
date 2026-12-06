@@ -1,10 +1,7 @@
-import {
-  CONTEXT_LIMITS,
-  LOCAL_SIRI_MODEL_ID,
-  SIRI_CONTEXT_LIMITS,
-} from "./constants";
+import { CONTEXT_LIMITS } from "./constants";
 import { estimateTokens, formatCompressedSummary } from "./compress";
 import { normalizePreview, retrieveRelevantMemory } from "./memory";
+import { contextLimitsFor } from "./modelLimits";
 import { composeSystemPrompt } from "./skills/index";
 import { selectSkills } from "./skills/select";
 import { isContextMessage } from "./validateFences";
@@ -52,6 +49,13 @@ function clipAssistantFences(content, maxFenceChars) {
   });
 }
 
+function stripPlaceFences(content) {
+  return String(content || "")
+    .replace(/```(?:places|place|map|nav)\n?[\s\S]*?```/gi, "[prior map/places output omitted]")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export function buildHistorySummary(messages) {
   const summaryLines = messages
     .filter(isConversationMessage)
@@ -70,14 +74,10 @@ export function buildHistorySummary(messages) {
 
 export function buildApiMessages(chat, nextUserMessage) {
   const modelId = chat?.modelId || null;
-  const isSiri = modelId === LOCAL_SIRI_MODEL_ID;
-  const maxMessages = isSiri
-    ? SIRI_CONTEXT_LIMITS.maxMessages
-    : CONTEXT_LIMITS.maxMessages;
-  const budget = isSiri
-    ? SIRI_CONTEXT_LIMITS.maxEstimatedTokens
-    : CONTEXT_LIMITS.maxEstimatedTokens;
-  const maxFenceChars = isSiri ? SIRI_CONTEXT_LIMITS.maxFenceChars : null;
+  const limits = contextLimitsFor(modelId);
+  const maxMessages = limits.maxMessages;
+  const budget = limits.maxEstimatedTokens;
+  const maxFenceChars = limits.maxFenceChars;
 
   const skillIds = selectSkills(nextUserMessage.content, {
     modelId,
@@ -162,18 +162,24 @@ export function buildApiMessages(chat, nextUserMessage) {
     omitted.push(...recent.slice(0, beforeFit - selected.length));
   }
 
+  const keepPlaceFences =
+    skillIds.includes("places") || skillIds.includes("nav");
+
   const messages = [{ role: "system", content: systemWithMemoryPolicy }];
   for (const block of memoryMessages) {
     messages.push({ role: "assistant", content: block });
   }
   messages.push(
-    ...selected.map(({ role, content }) => ({
-      role,
-      content:
-        role === "assistant" && maxFenceChars
-          ? clipAssistantFences(content, maxFenceChars)
-          : content,
-    }))
+    ...selected.map(({ role, content }) => {
+      let next = content;
+      if (role === "assistant" && !keepPlaceFences) {
+        next = stripPlaceFences(next);
+      }
+      if (role === "assistant" && maxFenceChars) {
+        next = clipAssistantFences(next, maxFenceChars);
+      }
+      return { role, content: next };
+    })
   );
 
   const estimatedPromptTokens = messages.reduce(
@@ -195,6 +201,7 @@ export function buildApiMessages(chat, nextUserMessage) {
       fromOtherChats: recall.fromOtherChats,
       messageCount: messages.length,
       estimatedPromptTokens,
+      packBudgetTokens: budget,
       omittedCount: omitted.length,
       skillIds,
     },

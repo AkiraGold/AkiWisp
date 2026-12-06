@@ -39,9 +39,8 @@ struct WebSearchTool: Tool {
 struct SearchPlacesTool: Tool {
   let name = "search_places"
   let description =
-    "Find real mapped businesses and POIs via OpenStreetMap (restaurants, shops, brands, cafes, landmarks). " +
-    "For any location/listing question: reason where that place is, then put brand + that geography in the query " +
-    "(city, region, and/or country as needed). Do not assume the user's browser language is the country."
+    "Find mapped businesses/POIs via OpenStreetMap when the user explicitly asks for locations or nearby places. " +
+    "Put brand + geography in the query (city/region/country as needed). Not for domains, usernames, or non-map questions."
 
   @Generable
   struct Arguments: Sendable {
@@ -124,10 +123,20 @@ enum AkiTools {
     BrowsePageTool(),
   ]
 
+  static let withoutPlaces: [any Tool] = [
+    GetCurrentDatetimeTool(),
+    WebSearchTool(),
+    GeocodePlaceTool(),
+    FetchUrlTool(),
+    BrowsePageTool(),
+  ]
+
   static let instructionBlurb = """
-  You have tools. Call a tool before answering about the real world.
-  Restaurants, shops, brands, POIs, "where is / which locations" → search_places (not web_search).
-  Infer geography yourself from the user's words; include city/region/country in the search_places query when needed.
+  You have tools. Use them only when the latest user message needs real-world data.
+  search_places: only for explicit map/business/POI questions (nearby restaurants, brand locations in a city, "where is this store").
+  Do NOT call search_places for domains, usernames, filenames, coding, chitchat, roleplay, or when the user says they are not looking up places.
+  Do NOT re-list or re-emit earlier ```places / ```map blocks unless the latest message asks for places again.
+  web_search: news, docs, general facts — not restaurant/shop map pins.
   Never invent places or claim none exist unless search_places returned empty. Then emit ```places with every result.
   """
 }

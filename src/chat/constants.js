@@ -25,7 +25,7 @@ export const CONTEXT_LIMITS = {
   compressionMilestoneTokens: 2_500,
 };
 
-/** Tighter window for Apple on-device (~8192 hard cap including tools). */
+/** Fallback when catalog omits pack* (Siri ~8k hard cap with tools). */
 export const SIRI_CONTEXT_LIMITS = {
   maxMessages: 4,
   maxEstimatedTokens: 3_500,

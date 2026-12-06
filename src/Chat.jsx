@@ -426,7 +426,11 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
                 <div className="mt-2 max-h-48 overflow-auto rounded-md border bg-muted/40 p-2 text-xs">
                   <div className="mb-2 flex flex-wrap gap-3 text-muted-foreground">
                     <span>
-                      ~{lastRequest.contextMeta?.estimatedPromptTokens ?? "—"} prompt tok
+                      ~{lastRequest.contextMeta?.estimatedPromptTokens ?? "—"}
+                      {lastRequest.contextMeta?.packBudgetTokens
+                        ? `/${lastRequest.contextMeta.packBudgetTokens}`
+                        : ""}{" "}
+                      prompt tok
                     </span>
                     <span>
                       {lastRequest.contextMeta?.messageCount ??
