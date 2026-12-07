@@ -446,7 +446,21 @@ function scoreEntry(queryTerms, entry, currentChatId, idf, nowMs) {
   return score;
 }
 
-function hitFromMatch({ entry, score }, currentChatId) {
+export function formatMemoryAge(createdAt, nowMs = Date.now()) {
+  const created = Date.parse(createdAt || "");
+  if (!Number.isFinite(created) || created <= 0) return "";
+  const sec = Math.max(0, Math.floor((nowMs - created) / 1000));
+  if (sec < 90) return "just now";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 48) return `${hr}h ago`;
+  const days = Math.floor(hr / 24);
+  if (days < 21) return `${days}d ago`;
+  return new Date(created).toISOString().slice(0, 10);
+}
+
+function hitFromMatch({ entry, score }, currentChatId, nowMs = Date.now()) {
   return {
     id: entry.id,
     text: entry.text,
@@ -456,6 +470,8 @@ function hitFromMatch({ entry, score }, currentChatId) {
         ? entry.chatTitle || ""
         : "",
     chatId: entry.chatId ?? null,
+    createdAt: entry.createdAt || null,
+    age: formatMemoryAge(entry.createdAt, nowMs),
     score: Math.round(score * 1000) / 1000,
   };
 }
@@ -523,19 +539,22 @@ export function retrieveRelevantMemory(
         : entry.kind === "exchange"
           ? "exchange"
           : entry.role;
-    return `${source}${label}: ${entry.text}`;
+    const age = formatMemoryAge(entry.createdAt, nowMs);
+    return age
+      ? `${source}${label}: (${age}) ${entry.text}`
+      : `${source}${label}: ${entry.text}`;
   });
 
   const hasFacts = factSlots > 0;
   const header = hasFacts
-    ? "Relevant memory (user-confirmed facts override training knowledge):"
-    : "Relevant memory:";
+    ? "Relevant memory (ages are real; confirmed facts stay valid; do not call hours-old exchanges “just now”):"
+    : "Relevant memory (ages are real — do not treat hours-old exchanges as happening just now):";
 
   return {
     block: `${header}\n- ${lines.join("\n- ")}`,
     count: matches.length,
     fromOtherChats,
     hasFacts,
-    hits: matches.map((match) => hitFromMatch(match, currentChatId)),
+    hits: matches.map((match) => hitFromMatch(match, currentChatId, nowMs)),
   };
 }

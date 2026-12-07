@@ -84,7 +84,7 @@ function QuotaRow({ label, q, note }) {
   );
 }
 
-export default function UsageMeter({ usage }) {
+export default function UsageMeter({ usage, placement = "down" }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
   const buttonRef = useRef(null);
@@ -142,7 +142,7 @@ export default function UsageMeter({ usage }) {
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
         title="Usage details"
-        className="-mr-2 flex min-w-0 items-baseline gap-x-3 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        className="flex min-w-0 items-baseline gap-x-3 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
         {usage.priced ? (
           <>
@@ -201,7 +201,9 @@ export default function UsageMeter({ usage }) {
           id={panelId}
           role="region"
           aria-label="Usage details"
-          className="absolute right-0 top-full z-50 mt-2 w-[min(19rem,calc(100vw-2rem))] rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-lg"
+          className={`absolute right-0 z-50 ${
+            placement === "up" ? "bottom-full mb-2" : "top-full mt-2"
+          } w-[min(19rem,calc(100vw-2rem))] rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-lg`}
         >
           {usage.priced ? (
             <dl className="grid grid-cols-[1fr_auto_auto] items-baseline gap-x-3 gap-y-1.5">

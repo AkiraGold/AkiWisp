@@ -84,6 +84,7 @@ export function normalizeParts(parts) {
         text,
         ...(part.kind ? { kind: String(part.kind) } : {}),
         ...(part.chatTitle ? { chatTitle: String(part.chatTitle) } : {}),
+        ...(part.age ? { age: String(part.age) } : {}),
         ...(typeof part.score === "number" ? { score: part.score } : {}),
       });
       continue;
@@ -106,6 +107,7 @@ export function retrievalPartsFromHits(hits = []) {
       text: hit?.text || "",
       kind: hit?.kind,
       chatTitle: hit?.chatTitle,
+      age: hit?.age,
       score: hit?.score,
     }))
   );

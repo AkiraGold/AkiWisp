@@ -90,6 +90,8 @@
   --sidebar-ring: #e4572e;
   --font-display: "Fraunces", ui-serif, Georgia, serif;
   --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --ease-out-expo: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-panel: 0.38s;
 }
 
 .dark {
@@ -161,6 +163,38 @@
 @media (prefers-reduced-motion: no-preference) {
   .wisp-enter {
     animation: wisp-in 0.45s ease-out both;
+  }
+}
+
+.sidebar-scrim {
+  transition: opacity var(--duration-panel) var(--ease-out-expo);
+}
+
+.sidebar-drawer {
+  /* Tailwind v4 animates `translate`, not `transform` */
+  transition: translate var(--duration-panel) var(--ease-out-expo);
+  will-change: translate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-scrim {
+    transition: opacity 0.15s ease;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) and (max-width: 767px) {
+  .sidebar-drawer {
+    transition: opacity 0.15s ease;
+    transform: none !important;
+    will-change: auto;
+  }
+
+  .sidebar-drawer[data-open="false"] {
+    opacity: 0;
+  }
+
+  .sidebar-drawer[data-open="true"] {
+    opacity: 1;
   }
 }
 

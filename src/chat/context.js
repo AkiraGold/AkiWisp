@@ -161,8 +161,10 @@ export function buildApiMessages(chat, nextUserMessage) {
   }
 
   const systemWithMemoryPolicy = recall.hasFacts
-    ? `${systemMessage}\n\nWhen Relevant memory includes user-confirmed facts, answer from those facts directly. Do not hedge with training-cutoff or real-time-data disclaimers when a confirmed fact answers the question.`
-    : systemMessage;
+    ? `${systemMessage}\n\nWhen Relevant memory includes user-confirmed facts, answer from those facts directly. Do not hedge with training-cutoff or real-time-data disclaimers when a confirmed fact answers the question. Ages on memory lines are real — do not describe hours-old exchanges as if they just happened.`
+    : recall.count > 0
+      ? `${systemMessage}\n\nRelevant memory ages are real. Use older recalled exchanges only as background; do not say the user “just” did those things unless the age is a few minutes.`
+      : systemMessage;
 
   const overheadTokens =
     estimateTokens(systemWithMemoryPolicy) +

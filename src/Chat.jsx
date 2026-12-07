@@ -44,6 +44,7 @@ function PartsStrip({ parts, fences, activeFenceId, onOpenFence }) {
         >
           memory
           {part.kind === "fact" ? " · fact" : ""}
+          {part.age ? ` · ${part.age}` : ""}
           {part.chatTitle ? ` · ${part.chatTitle}` : ""}
         </span>
       ))}
@@ -85,7 +86,7 @@ function ArtifactPanel({ artifact, onClose }) {
   const fenced = `\`\`\`${artifact.lang}\n${artifact.body}\n\`\`\``;
   return (
     <aside
-      className="flex w-[min(22rem,42vw)] shrink-0 flex-col border-l border-border/80 bg-card"
+      className="flex shrink-0 flex-col border-l border-border/80 bg-card max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-20 max-md:w-[min(22rem,92vw)] max-md:shadow-xl md:w-[min(22rem,42vw)]"
       aria-label="Artifact"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border/80 px-3 py-2.5">
@@ -158,6 +159,52 @@ function Composer({
   );
 }
 
+function ComposerControls({
+  models,
+  activeModelId,
+  onModelChange,
+  modelDisabled,
+  usageSlot,
+  developerChrome,
+  onDeveloperChromeChange,
+  className = "",
+}) {
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-x-2 gap-y-1.5 ${className}`}
+    >
+      {models.length > 0 ? (
+        <select
+          value={activeModelId || ""}
+          onChange={(e) => onModelChange(e.target.value)}
+          disabled={modelDisabled}
+          className="max-w-[11rem] rounded-md border border-border/80 bg-card px-2 py-1 text-xs text-foreground disabled:opacity-50"
+          aria-label="Chat model"
+        >
+          {models.map((model) => (
+            <option key={model.id} value={model.id}>
+              {model.label}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      <label
+        className="flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-muted-foreground/80 hover:bg-muted"
+        title="Show fence source, tool traces, and context debug"
+      >
+        <input
+          type="checkbox"
+          className="size-3.5 accent-[var(--mark)]"
+          checked={developerChrome}
+          onChange={(e) => onDeveloperChromeChange(e.target.checked)}
+        />
+        Dev
+      </label>
+      {usageSlot ? <div className="ml-auto min-w-0">{usageSlot}</div> : null}
+    </div>
+  );
+}
+
 const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
   const {
     chats,
@@ -201,13 +248,32 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
 
   const [sidebarWidth, setSidebarWidth] = useState(() => loadSidebarWidth());
   const [isResizing, setIsResizing] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [isNarrow, setIsNarrow] = useState(false);
   const [artifact, setArtifact] = useState(null);
   const messagesEndRef = useRef(null);
   const renameInputRef = useRef(null);
 
   useEffect(() => {
+    const mq = window.matchMedia("(max-width: 767px)");
+    const sync = () => setIsNarrow(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
     setArtifact(null);
   }, [activeChat]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen]);
 
   useEffect(() => {
     saveSidebarWidth(sidebarWidth);
@@ -268,15 +334,53 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
     sendMessage(userInput);
   };
 
+  const handleSelectChat = (id) => {
+    selectChat(id);
+    setDrawerOpen(false);
+  };
+  const handleNewChat = () => {
+    createNewChat();
+    setDrawerOpen(false);
+  };
+
+  const controls = (className) => (
+    <ComposerControls
+      className={className}
+      models={models}
+      activeModelId={activeModelId}
+      onModelChange={setActiveChatModel}
+      modelDisabled={isSending || !activeChat}
+      usageSlot={usageSlot}
+      developerChrome={developerChrome}
+      onDeveloperChromeChange={setDeveloperChrome}
+    />
+  );
+
   const isEmptyChat = Boolean(activeChat) && activeMessages.length === 0;
   const activeTitle =
     chats.find((chat) => chat.id === activeChat)?.title || "AkiWisp";
 
   return (
-    <div className={`flex h-full min-h-0 w-full min-w-0 flex-1 ${isResizing ? "select-none" : ""}`}>
+    <div className={`relative flex h-full min-h-0 w-full min-w-0 flex-1 ${isResizing ? "select-none" : ""}`}>
+      <button
+        type="button"
+        aria-label="Close chat list"
+        tabIndex={drawerOpen ? 0 : -1}
+        className={`sidebar-scrim absolute inset-0 z-30 bg-shell-ink/40 md:hidden ${
+          drawerOpen ? "opacity-100" : "pointer-events-none opacity-0"
+        }`}
+        onClick={() => setDrawerOpen(false)}
+      />
       <aside
-        className="flex shrink-0 flex-col bg-sidebar text-sidebar-foreground"
-        style={{ width: sidebarWidth }}
+        id="chat-sidebar"
+        data-open={drawerOpen || !isNarrow ? "true" : "false"}
+        aria-hidden={isNarrow && !drawerOpen ? true : undefined}
+        className={`sidebar-drawer flex shrink-0 flex-col bg-sidebar text-sidebar-foreground max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-[min(19rem,85vw)] max-md:shadow-2xl md:w-[var(--sidebar-w)] md:translate-x-0 md:opacity-100 ${
+          drawerOpen
+            ? "max-md:translate-x-0"
+            : "max-md:pointer-events-none max-md:-translate-x-full"
+        }`}
+        style={{ "--sidebar-w": `${sidebarWidth}px` }}
       >
         <div className="border-b border-sidebar-border/80 px-4 pb-4 pt-5">
           <div className="flex items-center gap-2.5">
@@ -297,7 +401,7 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
           </div>
           <Button
             className="mt-4 w-full bg-mark text-primary-foreground hover:bg-mark/90"
-            onClick={createNewChat}
+            onClick={handleNewChat}
             disabled={isSending || !ready || Boolean(bootError)}
           >
             New chat
@@ -354,7 +458,7 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
                       className={`min-w-0 flex-1 truncate px-2.5 py-2 text-left ${
                         isSending ? "cursor-not-allowed" : "cursor-pointer"
                       }`}
-                      onClick={() => selectChat(chat.id)}
+                      onClick={() => handleSelectChat(chat.id)}
                       onDoubleClick={(e) => startRename(chat, e)}
                       disabled={isSending}
                     >
@@ -424,14 +528,32 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
             );
           }
         }}
-        className={`w-1.5 shrink-0 cursor-col-resize bg-transparent hover:bg-mark/35 active:bg-mark/50 ${
+        className={`hidden w-1.5 shrink-0 cursor-col-resize bg-transparent md:block hover:bg-mark/35 active:bg-mark/50 ${
           isResizing ? "bg-mark/50" : ""
         }`}
       />
 
       <div className="flex min-w-0 flex-1 bg-background">
         <main className="flex min-w-0 flex-1 flex-col">
-          <header className="flex items-center justify-between gap-3 border-b border-border/70 px-4 py-3 sm:px-5">
+          <header className="flex items-center gap-3 border-b border-border/70 px-3 py-3 sm:px-5">
+            <button
+              type="button"
+              className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border/80 text-foreground hover:bg-muted md:hidden"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open chat list"
+              aria-controls="chat-sidebar"
+              aria-expanded={drawerOpen}
+            >
+              <svg viewBox="0 0 20 20" className="size-4" aria-hidden="true">
+                <path
+                  d="M3 5.5h14M3 10h14M3 14.5h14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
             <div className="min-w-0">
               <h1 className="truncate font-display text-lg font-medium tracking-tight text-foreground">
                 {activeChat ? activeTitle : "AkiWisp"}
@@ -442,40 +564,10 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
                   : "Select or start a chat to begin"}
               </p>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
-              {models.length > 0 ? (
-                <select
-                  value={activeModelId || ""}
-                  onChange={(e) => setActiveChatModel(e.target.value)}
-                  disabled={isSending || !activeChat}
-                  className="max-w-[10rem] rounded-md border border-border/80 bg-card px-2 py-1.5 text-xs text-foreground disabled:opacity-50"
-                  aria-label="Chat model"
-                >
-                  {models.map((model) => (
-                    <option key={model.id} value={model.id}>
-                      {model.label}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-              {usageSlot}
-              <label
-                className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border/80 px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted"
-                title="Show fence source, tool traces, and context debug"
-              >
-                <input
-                  type="checkbox"
-                  className="size-3.5 accent-[var(--mark)]"
-                  checked={developerChrome}
-                  onChange={(e) => setDeveloperChrome(e.target.checked)}
-                />
-                Dev
-              </label>
-            </div>
           </header>
 
           {isEmptyChat ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-8 sm:px-8">
+            <div className="flex min-h-0 flex-1 flex-col items-center overflow-auto px-4 py-6 sm:justify-center sm:px-8 sm:py-8">
               <div className="wisp-enter w-full">
                 <p className="font-display text-3xl font-medium tracking-tight text-foreground sm:text-4xl">
                   What’s on your mind?
@@ -484,7 +576,7 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
                   Look things up, pull from past chats, or just think out loud.
                 </p>
 
-                <div className="mt-8">
+                <div className="mt-6 sm:mt-8">
                   <Composer
                     userInput={userInput}
                     setUserInput={setUserInput}
@@ -494,23 +586,26 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
                     centered
                     autoFocus
                   />
+                  {controls("mt-2")}
                 </div>
 
-                <div className="mt-6 grid gap-3 sm:grid-cols-3">
+                <div className="mt-6 grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
                   {STARTERS.map((starter) => (
                     <button
                       key={starter.title}
                       type="button"
                       disabled={isSending}
                       onClick={() => sendMessage(starter.prompt)}
-                      className="group rounded-xl border border-border/80 bg-card px-3.5 py-3 text-left transition-colors hover:border-mark/40 hover:bg-accent/40 disabled:opacity-50"
+                      className="group flex items-center gap-3 rounded-xl border border-border/80 bg-card px-3.5 py-3 text-left sm:block transition-colors hover:border-mark/40 hover:bg-accent/40 disabled:opacity-50"
                     >
-                      <span className="mb-2 block size-2.5 rounded-sm bg-mark" />
-                      <span className="block text-sm font-semibold text-foreground">
-                        {starter.title}
-                      </span>
-                      <span className="mt-1 block text-xs leading-snug text-muted-foreground">
-                        {starter.hint}
+                      <span className="block size-2.5 shrink-0 rounded-sm bg-mark sm:mb-2" />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold text-foreground">
+                          {starter.title}
+                        </span>
+                        <span className="mt-0.5 block text-xs leading-snug text-muted-foreground sm:mt-1">
+                          {starter.hint}
+                        </span>
                       </span>
                     </button>
                   ))}
@@ -519,7 +614,7 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
             </div>
           ) : (
             <>
-              <div className="min-h-0 flex-1 overflow-auto px-4 py-5 sm:px-6">
+              <div className="min-h-0 flex-1 overflow-auto px-3 py-4 sm:px-6 sm:py-5">
                 <ChatUiActionsProvider
                   sendMessage={sendMessage}
                   isSending={isSending}
@@ -539,7 +634,7 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
                           return (
                             <div
                               key={msg.id || index}
-                              className="mr-8 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                              className="mr-3 rounded-xl border border-destructive/40 sm:mr-8 bg-destructive/10 px-3 py-2 text-sm text-destructive"
                               role="alert"
                             >
                               <div className="mb-1 text-xs font-medium">
@@ -574,107 +669,109 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
                             : [];
 
                         return (
-                          <div
-                            key={msg.id || index}
-                            className={`group/msg relative overflow-x-auto rounded-xl px-3.5 py-2.5 text-left text-sm ${
-                              msg.role === "user"
-                                ? "ml-8 bg-shell-ink text-primary-foreground"
-                                : msg.fenceInvalid
-                                  ? "mr-8 border border-dashed border-muted-foreground/40 bg-muted/40 opacity-70"
-                                  : "mr-8 border border-border/80 bg-card"
-                            }`}
-                            title={
-                              msg.fenceInvalid
-                                ? `Invalid fence (dev, excluded from context)${
-                                    msg.fenceErrors?.length
-                                      ? `: ${msg.fenceErrors
-                                          .map((e) => `${e.lang}: ${e.message}`)
-                                          .join("; ")}`
-                                      : ""
-                                  }`
-                                : developerChrome && msg.usage
-                                  ? [
-                                      `${msg.usage.total} tokens (prompt ${msg.usage.prompt}, completion ${msg.usage.completion})`,
-                                      msg.usage.costLabel
-                                        ? `est. ${msg.usage.costLabel} (${msg.usage.costCzkLabel})`
-                                        : null,
-                                    ]
-                                      .filter(Boolean)
-                                      .join(" · ")
-                                  : undefined
-                            }
-                          >
-                            {(developerChrome ||
-                              msg.streaming ||
-                              msg.stopped ||
-                              (isLastAssistant && canRegenerate)) && (
-                              <div className="mb-1 flex items-center justify-between gap-2 text-xs font-medium capitalize opacity-70">
-                                <span>
-                                  {developerChrome ? msg.role : null}
-                                  {msg.streaming
-                                    ? `${developerChrome ? " · " : ""}streaming`
-                                    : ""}
-                                  {msg.stopped
-                                    ? `${developerChrome || msg.streaming ? " · " : ""}stopped`
-                                    : ""}
-                                  {msg.fenceInvalid
-                                    ? " · invalid fence · dev"
-                                    : ""}
-                                </span>
-                                <div className="flex items-center gap-2">
-                                  {developerChrome && msg.usage && (
+                          <div key={msg.id || index} className="space-y-1.5">
+                            <div
+                              className={`group/msg relative overflow-x-auto rounded-xl px-3.5 py-2.5 text-left text-sm ${
+                                msg.role === "user"
+                                  ? "ml-6 bg-shell-ink sm:ml-8 text-primary-foreground"
+                                  : msg.fenceInvalid
+                                    ? "mr-3 border border-dashed border-muted-foreground/40 bg-muted/40 opacity-70 sm:mr-8"
+                                    : "mr-3 border border-border/80 bg-card sm:mr-8"
+                              }`}
+                              title={
+                                msg.fenceInvalid
+                                  ? `Invalid fence (dev, excluded from context)${
+                                      msg.fenceErrors?.length
+                                        ? `: ${msg.fenceErrors
+                                            .map(
+                                              (e) => `${e.lang}: ${e.message}`
+                                            )
+                                            .join("; ")}`
+                                        : ""
+                                    }`
+                                  : developerChrome && msg.usage
+                                    ? [
+                                        `${msg.usage.total} tokens (prompt ${msg.usage.prompt}, completion ${msg.usage.completion})`,
+                                        msg.usage.costLabel
+                                          ? `est. ${msg.usage.costLabel} (${msg.usage.costCzkLabel})`
+                                          : null,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(" · ")
+                                    : undefined
+                              }
+                            >
+                              {(developerChrome ||
+                                msg.streaming ||
+                                msg.stopped) && (
+                                <div className="mb-1 flex items-center justify-between gap-2 text-xs font-medium capitalize opacity-70">
+                                  <span>
+                                    {developerChrome ? msg.role : null}
+                                    {msg.streaming
+                                      ? `${developerChrome ? " · " : ""}streaming`
+                                      : ""}
+                                    {msg.stopped
+                                      ? `${developerChrome || msg.streaming ? " · " : ""}stopped`
+                                      : ""}
+                                    {msg.fenceInvalid
+                                      ? " · invalid fence · dev"
+                                      : ""}
+                                  </span>
+                                  {developerChrome && msg.usage ? (
                                     <span className="font-normal tabular-nums opacity-0 transition-opacity group-hover/msg:opacity-70">
                                       {msg.usage.costLabel
                                         ? `${msg.usage.costLabel} · ${msg.usage.total} tok`
                                         : `${msg.usage.total} tok`}
                                     </span>
-                                  )}
-                                  {isLastAssistant && canRegenerate && (
-                                    <button
-                                      type="button"
-                                      className="font-normal opacity-0 transition-opacity hover:opacity-100 group-hover/msg:opacity-70"
-                                      onClick={regenerateLastReply}
-                                    >
-                                      Regenerate
-                                    </button>
-                                  )}
+                                  ) : null}
                                 </div>
-                              </div>
-                            )}
-                            {developerChrome && msg.role === "assistant" ? (
-                              <PartsStrip
-                                parts={msg.parts}
-                                fences={fences}
-                                activeFenceId={
-                                  artifact?.messageId === msg.id
-                                    ? artifact.part.id
-                                    : null
-                                }
-                                onOpenFence={(part) =>
-                                  setArtifact({ messageId: msg.id, part })
-                                }
-                              />
-                            ) : null}
-                            {msg.streaming && !msg.content ? (
-                              <span className="inline-flex items-center gap-1 text-muted-foreground">
-                                Thinking
-                                <span className="typing-dots">
-                                  <span>.</span>
-                                  <span>.</span>
-                                  <span>.</span>
+                              )}
+                              {developerChrome && msg.role === "assistant" ? (
+                                <PartsStrip
+                                  parts={msg.parts}
+                                  fences={fences}
+                                  activeFenceId={
+                                    artifact?.messageId === msg.id
+                                      ? artifact.part.id
+                                      : null
+                                  }
+                                  onOpenFence={(part) =>
+                                    setArtifact({ messageId: msg.id, part })
+                                  }
+                                />
+                              ) : null}
+                              {msg.streaming && !msg.content ? (
+                                <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                  Thinking
+                                  <span className="typing-dots">
+                                    <span>.</span>
+                                    <span>.</span>
+                                    <span>.</span>
+                                  </span>
                                 </span>
-                              </span>
-                            ) : (
-                              <MarkdownMessage
-                                content={msg.content}
-                                streaming={Boolean(msg.streaming)}
-                                className={
-                                  msg.role === "user"
-                                    ? "markdown-body--on-primary"
-                                    : ""
-                                }
-                              />
-                            )}
+                              ) : (
+                                <MarkdownMessage
+                                  content={msg.content}
+                                  streaming={Boolean(msg.streaming)}
+                                  className={
+                                    msg.role === "user"
+                                      ? "markdown-body--on-primary"
+                                      : ""
+                                  }
+                                />
+                              )}
+                            </div>
+                            {isLastAssistant && canRegenerate ? (
+                              <div className="mr-3 flex justify-end sm:mr-8">
+                                <button
+                                  type="button"
+                                  className="rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                                  onClick={regenerateLastReply}
+                                >
+                                  Regenerate
+                                </button>
+                              </div>
+                            ) : null}
                           </div>
                         );
                       })}
@@ -685,10 +782,10 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
               </div>
 
               {activeChat && (
-                <div className="border-t border-border/70 px-4 py-3 sm:px-6">
+                <div className="border-t border-border/70 px-3 py-3 sm:px-6">
                   <div className="w-full">
-                    <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      {developerChrome ? (
+                    {developerChrome ? (
+                      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                         <button
                           type="button"
                           className="rounded-md border border-border/80 px-2 py-1 hover:bg-muted disabled:opacity-50"
@@ -701,17 +798,8 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
                             ? "Hide context"
                             : "Show context"}
                         </button>
-                      ) : null}
-                      {canRegenerate && (
-                        <button
-                          type="button"
-                          className="rounded-md border border-border/80 px-2 py-1 hover:bg-muted"
-                          onClick={regenerateLastReply}
-                        >
-                          Regenerate
-                        </button>
-                      )}
-                    </div>
+                      </div>
+                    ) : null}
                     {developerChrome &&
                       (contextMeta?.retrievedCount > 0 ||
                         contextMeta?.usedCompressedSummary ||
@@ -800,6 +888,7 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
                       onStop={stopGeneration}
                       autoFocus
                     />
+                    {controls("mt-2")}
                   </div>
                 </div>
               )}
