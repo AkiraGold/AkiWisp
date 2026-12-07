@@ -1,4 +1,5 @@
 import { FREE_RPD, FREE_TPD, FREE_TPM, MODEL } from "../constants";
+import { apiAuthHeaders } from "../accessToken";
 import { fetchUsage } from "../api";
 import { toolPartsFromTrace, toolPartsFromToolsUsed } from "../parts";
 
@@ -72,6 +73,7 @@ async function postChat(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      ...apiAuthHeaders(),
       "Accept-Language":
         typeof navigator !== "undefined"
           ? navigator.languages?.join(",") || navigator.language || ""
@@ -116,6 +118,7 @@ export async function streamChatCompletion(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...apiAuthHeaders(),
         "Accept-Language":
           typeof navigator !== "undefined"
             ? navigator.languages?.join(",") || navigator.language || ""

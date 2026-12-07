@@ -1,0 +1,59 @@
+import { isIP } from "node:net";
+
+const DEV_ORIGINS = new Set([
+  "http://localhost:5173",
+  "http://localhost:5174",
+  "http://127.0.0.1:5173",
+  "http://127.0.0.1:5174",
+]);
+
+function ipv4ToInt(ip) {
+  return ip.split(".").reduce((acc, part) => (acc << 8) + Number(part), 0) >>> 0;
+}
+
+function isPrivateIpv4(ip) {
+  const n = ipv4ToInt(ip);
+  // 10.0.0.0/8
+  if (n >= ipv4ToInt("10.0.0.0") && n <= ipv4ToInt("10.255.255.255")) return true;
+  // 172.16.0.0/12
+  if (n >= ipv4ToInt("172.16.0.0") && n <= ipv4ToInt("172.31.255.255")) return true;
+  // 192.168.0.0/16
+  if (n >= ipv4ToInt("192.168.0.0") && n <= ipv4ToInt("192.168.255.255")) return true;
+  return false;
+}
+
+/** True for loopback / RFC1918 literal IPs (not hostname prefixes like 10.evil.com). */
+export function isPrivateLanHostname(hostname) {
+  const host = String(hostname || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  if (!host) return false;
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1") return true;
+
+  const kind = isIP(host);
+  if (kind === 4) return isPrivateIpv4(host);
+  if (kind === 6) {
+    return (
+      host === "::1" ||
+      host.startsWith("fc") ||
+      host.startsWith("fd") ||
+      host.startsWith("fe80:")
+    );
+  }
+  return false;
+}
+
+export function isAllowedWebOrigin(origin) {
+  if (!origin) return true;
+  if (DEV_ORIGINS.has(origin)) return true;
+  try {
+    const { protocol, hostname } = new URL(origin);
+    if (protocol !== "http:" && protocol !== "https:") return false;
+    return isPrivateLanHostname(hostname);
+  } catch {
+    return false;
+  }
+}
+
+export { DEV_ORIGINS };

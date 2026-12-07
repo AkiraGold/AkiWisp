@@ -38,7 +38,7 @@ function sleep(ms, signal) {
 }
 
 async function fetchGroq(body, { signal, model, stream = false } = {}) {
-  const key = requireGroqKey();
+  const key = await requireGroqKey();
   const modelId = getModel(model || body.model);
   const payload = stream
     ? {

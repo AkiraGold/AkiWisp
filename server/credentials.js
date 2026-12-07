@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
+import { currentUserId } from "./authContext.js";
 import { db } from "./db.js";
 import {
   ANTHROPIC_MODELS,
@@ -25,58 +26,74 @@ import {
   quotaBuckets,
   usageDaily,
 } from "./schema.js";
-import { LOCAL_USER_ID } from "./user.js";
+import { resolveProviderKey } from "./secretsStore.js";
 
-export function requireGroqKey() {
-  const key = process.env.GROQ_API_KEY;
+function safeUserSegment(userId) {
+  return String(userId || "local").replace(/[^a-zA-Z0-9._-]/g, "_");
+}
+
+export async function resolveGroqKey(userId = currentUserId()) {
+  return resolveProviderKey("groq", userId);
+}
+
+export async function resolveAnthropicKey(userId = currentUserId()) {
+  return resolveProviderKey("anthropic", userId);
+}
+
+export async function requireGroqKey(userId = currentUserId()) {
+  const key = await resolveGroqKey(userId);
   if (!key) {
-    throw new Error(
-      "Missing GROQ_API_KEY. Add it to .env and restart the API server."
-    );
+    throw new Error("Missing Groq API key. Add it in Settings → Keys.");
   }
   return key;
 }
 
-export function requireAnthropicKey() {
-  const key = String(process.env.ANTHROPIC_API_KEY || "").trim();
+export async function requireAnthropicKey(userId = currentUserId()) {
+  const key = await resolveAnthropicKey(userId);
   if (!key) {
-    throw new Error(
-      "Missing ANTHROPIC_API_KEY. Add it to .env and restart the API server."
-    );
+    throw new Error("Missing Anthropic API key. Add it in Settings → Keys.");
   }
   return key;
 }
 
-export function hasAnthropicKey() {
-  return Boolean(String(process.env.ANTHROPIC_API_KEY || "").trim());
+export async function hasGroqKey(userId = currentUserId()) {
+  return Boolean(await resolveGroqKey(userId));
 }
 
-export function apiKeyFingerprint(rawKey = requireGroqKey()) {
+export async function hasAnthropicKey(userId = currentUserId()) {
+  return Boolean(await resolveAnthropicKey(userId));
+}
+
+export function apiKeyFingerprint(rawKey) {
+  if (!rawKey) {
+    throw new Error("Cannot fingerprint an empty API key");
+  }
   return createHash("sha256").update(String(rawKey)).digest("hex").slice(0, 24);
 }
 
-function credentialIdForProvider(provider, fingerprint) {
-  return `cred-${provider}-${fingerprint}`;
+function credentialIdForProvider(userId, provider, fingerprint) {
+  return `cred-${safeUserSegment(userId)}-${provider}-${fingerprint}`;
 }
 
-function bucketIdForModel(fingerprint, modelId) {
+function bucketIdForModel(userId, fingerprint, modelId) {
   const safe = String(modelId).replace(/[^a-zA-Z0-9._-]/g, "_");
-  return `bucket-${fingerprint}-${safe}`;
+  return `bucket-${safeUserSegment(userId)}-${fingerprint}-${safe}`;
 }
 
-function grantIdForModel(fingerprint, modelId) {
+function grantIdForModel(userId, fingerprint, modelId) {
   const safe = String(modelId).replace(/[^a-zA-Z0-9._-]/g, "_");
-  return `grant-${fingerprint}-${safe}`;
+  return `grant-${safeUserSegment(userId)}-${fingerprint}-${safe}`;
 }
 
 async function ensureProviderCredentialAndGrants({
+  userId,
   provider,
   label,
   rawKey,
   models,
 }) {
   const fingerprint = apiKeyFingerprint(rawKey);
-  const credentialId = credentialIdForProvider(provider, fingerprint);
+  const credentialId = credentialIdForProvider(userId, provider, fingerprint);
 
   const existingCred = await db
     .select()
@@ -87,7 +104,7 @@ async function ensureProviderCredentialAndGrants({
   if (!existingCred.length) {
     await db.insert(credentials).values({
       id: credentialId,
-      userId: LOCAL_USER_ID,
+      userId,
       provider,
       label,
       keyFingerprint: fingerprint,
@@ -102,8 +119,8 @@ async function ensureProviderCredentialAndGrants({
   const catalogIds = new Set(models.map((model) => model.id));
 
   for (const model of models) {
-    const bucketId = bucketIdForModel(fingerprint, model.id);
-    const grantId = grantIdForModel(fingerprint, model.id);
+    const bucketId = bucketIdForModel(userId, fingerprint, model.id);
+    const grantId = grantIdForModel(userId, fingerprint, model.id);
 
     const existingBucket = await db
       .select()
@@ -171,29 +188,74 @@ async function ensureProviderCredentialAndGrants({
       .where(eq(modelGrants.id, grant.id));
   }
 
+  const siblingCreds = await db
+    .select({ id: credentials.id })
+    .from(credentials)
+    .where(
+      and(eq(credentials.userId, userId), eq(credentials.provider, provider))
+    );
+
+  for (const sibling of siblingCreds) {
+    if (sibling.id === credentialId) continue;
+    await db
+      .update(modelGrants)
+      .set({ enabled: false })
+      .where(eq(modelGrants.credentialId, sibling.id));
+  }
+
   return { credentialId, fingerprint };
 }
 
-export async function ensureGroqCredentialAndGrants() {
+export async function disableProviderGrants(
+  provider,
+  userId = currentUserId()
+) {
+  const creds = await db
+    .select({ id: credentials.id })
+    .from(credentials)
+    .where(
+      and(eq(credentials.userId, userId), eq(credentials.provider, provider))
+    );
+
+  for (const cred of creds) {
+    await db
+      .update(modelGrants)
+      .set({ enabled: false })
+      .where(eq(modelGrants.credentialId, cred.id));
+  }
+}
+
+export async function ensureGroqCredentialAndGrants(
+  userId = currentUserId()
+) {
+  const rawKey = await requireGroqKey(userId);
   return ensureProviderCredentialAndGrants({
+    userId,
     provider: GROQ_PROVIDER,
-    label: "Groq (env)",
-    rawKey: requireGroqKey(),
+    label: "Groq",
+    rawKey,
     models: GROQ_MODELS,
   });
 }
 
-export async function ensureAnthropicCredentialAndGrants() {
+export async function ensureAnthropicCredentialAndGrants(
+  userId = currentUserId()
+) {
+  const rawKey = await requireAnthropicKey(userId);
   return ensureProviderCredentialAndGrants({
+    userId,
     provider: ANTHROPIC_PROVIDER,
-    label: "Anthropic (env)",
-    rawKey: requireAnthropicKey(),
+    label: "Anthropic",
+    rawKey,
     models: ANTHROPIC_MODELS,
   });
 }
 
-export async function ensureSiriCredentialAndGrants() {
+export async function ensureSiriCredentialAndGrants(
+  userId = currentUserId()
+) {
   return ensureProviderCredentialAndGrants({
+    userId,
     provider: LOCAL_SIRI_PROVIDER,
     label: "Apple on-device (bridge)",
     rawKey: "local-siri-bridge",
@@ -201,12 +263,18 @@ export async function ensureSiriCredentialAndGrants() {
   });
 }
 
-async function ensureAllProviderGrants() {
-  await ensureGroqCredentialAndGrants();
-  if (hasAnthropicKey()) {
-    await ensureAnthropicCredentialAndGrants();
+async function ensureAllProviderGrants(userId = currentUserId()) {
+  if (await hasGroqKey(userId)) {
+    await ensureGroqCredentialAndGrants(userId);
+  } else {
+    await disableProviderGrants(GROQ_PROVIDER, userId);
   }
-  await ensureSiriCredentialAndGrants();
+  if (await hasAnthropicKey(userId)) {
+    await ensureAnthropicCredentialAndGrants(userId);
+  } else {
+    await disableProviderGrants(ANTHROPIC_PROVIDER, userId);
+  }
+  await ensureSiriCredentialAndGrants(userId);
 }
 
 function catalogMeta(modelId) {
@@ -218,8 +286,8 @@ function catalogMeta(modelId) {
   );
 }
 
-export async function listEnabledModels() {
-  await ensureAllProviderGrants();
+export async function listEnabledModels(userId = currentUserId()) {
+  await ensureAllProviderGrants(userId);
   const bridge = await getBridgeEndpoint();
 
   const rows = await db
@@ -237,10 +305,7 @@ export async function listEnabledModels() {
     .innerJoin(quotaBuckets, eq(modelGrants.bucketId, quotaBuckets.id))
     .innerJoin(credentials, eq(modelGrants.credentialId, credentials.id))
     .where(
-      and(
-        eq(credentials.userId, LOCAL_USER_ID),
-        eq(modelGrants.enabled, true)
-      )
+      and(eq(credentials.userId, userId), eq(modelGrants.enabled, true))
     );
 
   const defaultId = getDefaultGroqModelId();
@@ -280,8 +345,11 @@ export async function listEnabledModels() {
     );
 }
 
-export async function resolveModelGrant(modelId) {
-  await ensureAllProviderGrants();
+export async function resolveModelGrant(
+  modelId,
+  userId = currentUserId()
+) {
+  await ensureAllProviderGrants(userId);
   const resolvedId = modelId || getDefaultGroqModelId();
 
   const rows = await db
@@ -300,7 +368,7 @@ export async function resolveModelGrant(modelId) {
     .innerJoin(credentials, eq(modelGrants.credentialId, credentials.id))
     .where(
       and(
-        eq(credentials.userId, LOCAL_USER_ID),
+        eq(credentials.userId, userId),
         eq(modelGrants.modelId, resolvedId),
         eq(modelGrants.enabled, true)
       )
@@ -316,11 +384,15 @@ export async function resolveModelGrant(modelId) {
   return rows[0];
 }
 
-export async function migrateLegacyApiUsageIfPresent() {
+export async function migrateLegacyApiUsageIfPresent(
+  userId = currentUserId()
+) {
   try {
-    const fingerprint = apiKeyFingerprint();
+    const rawKey = await resolveGroqKey(userId);
+    if (!rawKey) return;
+    const fingerprint = apiKeyFingerprint(rawKey);
     const defaultModel = getDefaultGroqModelId();
-    const bucketId = bucketIdForModel(fingerprint, defaultModel);
+    const bucketId = bucketIdForModel(userId, fingerprint, defaultModel);
     const day = new Date().toISOString().slice(0, 10);
 
     const legacy = await db.execute(sql`
@@ -334,7 +406,7 @@ export async function migrateLegacyApiUsageIfPresent() {
       : legacy?.rows?.[0] || null;
     if (!row) return;
 
-    await ensureGroqCredentialAndGrants();
+    await ensureGroqCredentialAndGrants(userId);
     const existing = await db
       .select()
       .from(usageDaily)

@@ -156,7 +156,7 @@ export function anthropicTextFromContent(content = []) {
 }
 
 async function fetchAnthropic(body, { signal, stream = false } = {}) {
-  const key = requireAnthropicKey();
+  const key = await requireAnthropicKey();
   const response = await fetch(ANTHROPIC_URL, {
     method: "POST",
     headers: {

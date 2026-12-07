@@ -1,8 +1,8 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
+import { currentUserId } from "./authContext.js";
 import { db } from "./db.js";
 import { getDefaultGroqModelId } from "./models/groqCatalog.js";
 import { chats, memoryEntries, messages } from "./schema.js";
-import { LOCAL_USER_ID } from "./user.js";
 
 function chatRowToClient(chat, chatMessages) {
   return {
@@ -32,11 +32,11 @@ function chatRowToClient(chat, chatMessages) {
   };
 }
 
-export async function listChatsForLocalUser() {
+export async function listChatsForUser(userId = currentUserId()) {
   const chatRows = await db
     .select()
     .from(chats)
-    .where(eq(chats.userId, LOCAL_USER_ID))
+    .where(eq(chats.userId, userId))
     .orderBy(asc(chats.createdAt));
 
   const result = [];
@@ -51,12 +51,15 @@ export async function listChatsForLocalUser() {
   return result;
 }
 
-export async function replaceAllChats(nextChats = []) {
+export async function replaceAllChats(
+  nextChats = [],
+  userId = currentUserId()
+) {
   await db.transaction(async (tx) => {
     const existing = await tx
       .select({ id: chats.id })
       .from(chats)
-      .where(eq(chats.userId, LOCAL_USER_ID));
+      .where(eq(chats.userId, userId));
 
     for (const row of existing) {
       await tx.delete(messages).where(eq(messages.chatId, row.id));
@@ -69,7 +72,7 @@ export async function replaceAllChats(nextChats = []) {
       const memory = chat.memory || {};
       await tx.insert(chats).values({
         id,
-        userId: LOCAL_USER_ID,
+        userId,
         title: chat.title || "New chat",
         titleLocked: Boolean(chat.titleLocked),
         modelId: chat.modelId || null,
@@ -108,23 +111,37 @@ export async function replaceAllChats(nextChats = []) {
     }
   });
 
-  return listChatsForLocalUser();
+  return listChatsForUser(userId);
 }
 
-export async function deleteChat(chatId) {
+export async function deleteChat(chatId, userId = currentUserId()) {
   const id = Number(chatId);
+  const owned = await db
+    .select({ id: chats.id })
+    .from(chats)
+    .where(and(eq(chats.id, id), eq(chats.userId, userId)))
+    .limit(1);
+
+  if (!owned.length) {
+    const error = new Error("Chat not found");
+    error.status = 404;
+    throw error;
+  }
+
   await db.delete(messages).where(eq(messages.chatId, id));
-  await db.delete(chats).where(eq(chats.id, id));
+  await db.delete(chats).where(and(eq(chats.id, id), eq(chats.userId, userId)));
   await db
     .delete(memoryEntries)
-    .where(eq(memoryEntries.chatId, id));
+    .where(
+      and(eq(memoryEntries.chatId, id), eq(memoryEntries.userId, userId))
+    );
 }
 
-export async function listMemoryEntries() {
+export async function listMemoryEntries(userId = currentUserId()) {
   const rows = await db
     .select()
     .from(memoryEntries)
-    .where(eq(memoryEntries.userId, LOCAL_USER_ID))
+    .where(eq(memoryEntries.userId, userId))
     .orderBy(asc(memoryEntries.createdAt));
 
   return rows.map((row) => ({
@@ -139,17 +156,20 @@ export async function listMemoryEntries() {
   }));
 }
 
-export async function replaceMemoryEntries(entries = []) {
+export async function replaceMemoryEntries(
+  entries = [],
+  userId = currentUserId()
+) {
   await db.transaction(async (tx) => {
     await tx
       .delete(memoryEntries)
-      .where(eq(memoryEntries.userId, LOCAL_USER_ID));
+      .where(eq(memoryEntries.userId, userId));
 
     for (const entry of entries) {
       if (!entry?.id || typeof entry.text !== "string") continue;
       await tx.insert(memoryEntries).values({
         id: String(entry.id),
-        userId: LOCAL_USER_ID,
+        userId,
         chatId:
           entry.chatId == null || entry.chatId === ""
             ? null
@@ -167,13 +187,13 @@ export async function replaceMemoryEntries(entries = []) {
     }
   });
 
-  return listMemoryEntries();
+  return listMemoryEntries(userId);
 }
 
-export async function countChats() {
+export async function countChats(userId = currentUserId()) {
   const rows = await db
     .select({ id: chats.id })
     .from(chats)
-    .where(eq(chats.userId, LOCAL_USER_ID));
+    .where(eq(chats.userId, userId));
   return rows.length;
 }

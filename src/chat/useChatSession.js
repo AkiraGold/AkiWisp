@@ -803,6 +803,18 @@ export function useChatSession({ onUsageChange } = {}) {
     activeMessages[activeMessages.length - 1]?.role === "assistant" &&
     !activeMessages[activeMessages.length - 1]?.streaming;
 
+  const refreshModels = useCallback(async () => {
+    const { models: nextModels, defaultModelId: catalogDefault } =
+      await fetchModels();
+    const fallbackDefault =
+      catalogDefault ||
+      nextModels.find((model) => model.default)?.id ||
+      MODEL;
+    setModels(nextModels);
+    setDefaultModelId(fallbackDefault);
+    return nextModels;
+  }, []);
+
   return {
     chats,
     models,
@@ -835,5 +847,6 @@ export function useChatSession({ onUsageChange } = {}) {
     stopGeneration,
     regenerateLastReply,
     canRegenerate,
+    refreshModels,
   };
 }

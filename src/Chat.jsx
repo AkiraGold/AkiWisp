@@ -11,6 +11,8 @@ import { ChatUiActionsProvider } from "./markdown/chatUiActions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDevChrome } from "./devChrome";
+import KeysSettings from "./KeysSettings";
+import { fetchProviderKeys } from "./chat/api";
 
 const STARTERS = [
   {
@@ -236,6 +238,7 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
     stopGeneration,
     regenerateLastReply,
     canRegenerate,
+    refreshModels,
   } = useChatSession({ onUsageChange });
 
   const { enabled: developerChrome, setEnabled: setDeveloperChrome } =
@@ -250,6 +253,8 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
   const [isResizing, setIsResizing] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isNarrow, setIsNarrow] = useState(false);
+  const [keysOpen, setKeysOpen] = useState(false);
+  const [keysStatus, setKeysStatus] = useState(null);
   const [artifact, setArtifact] = useState(null);
   const messagesEndRef = useRef(null);
   const renameInputRef = useRef(null);
@@ -261,6 +266,18 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
     mq.addEventListener("change", sync);
     return () => mq.removeEventListener("change", sync);
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchProviderKeys()
+      .then((keys) => {
+        if (!cancelled) setKeysStatus(keys);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [ready]);
 
   useEffect(() => {
     setArtifact(null);
@@ -554,7 +571,7 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
                 />
               </svg>
             </button>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h1 className="truncate font-display text-lg font-medium tracking-tight text-foreground">
                 {activeChat ? activeTitle : "AkiWisp"}
               </h1>
@@ -564,7 +581,27 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
                   : "Select or start a chat to begin"}
               </p>
             </div>
+            <button
+              type="button"
+              className="shrink-0 rounded-md border border-border/80 px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+              onClick={() => setKeysOpen(true)}
+            >
+              Keys
+            </button>
           </header>
+
+          {ready && keysStatus && !keysStatus.groq?.configured ? (
+            <div className="border-b border-border/70 bg-mark/10 px-3 py-2 text-xs text-foreground sm:px-5">
+              Add a Groq API key to chat.{" "}
+              <button
+                type="button"
+                className="font-semibold text-mark underline-offset-2 hover:underline"
+                onClick={() => setKeysOpen(true)}
+              >
+                Open Keys
+              </button>
+            </div>
+          ) : null}
 
           {isEmptyChat ? (
             <div className="flex min-h-0 flex-1 flex-col items-center overflow-auto px-4 py-6 sm:justify-center sm:px-8 sm:py-8">
@@ -900,6 +937,20 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
           onClose={() => setArtifact(null)}
         />
       </div>
+
+      <KeysSettings
+        open={keysOpen}
+        onClose={() => setKeysOpen(false)}
+        onSaved={async (keys) => {
+          setKeysStatus(keys);
+          try {
+            await refreshModels();
+            if (activeModelId) onModelChange?.(activeModelId);
+          } catch (error) {
+            console.error("Failed to refresh models after key save:", error);
+          }
+        }}
+      />
     </div>
   );
 };

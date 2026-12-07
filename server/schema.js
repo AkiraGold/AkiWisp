@@ -18,6 +18,24 @@ export const users = pgTable("users", {
     .notNull(),
 });
 
+/** Encrypted BYO provider keys (AES-GCM). Bridge tokens stay machine-local. */
+export const providerSecrets = pgTable(
+  "provider_secrets",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    ciphertext: text("ciphertext").notNull(),
+    nonce: text("nonce").notNull(),
+    hint: text("hint"),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.provider] })]
+);
+
 export const credentials = pgTable("credentials", {
   id: text("id").primaryKey(),
   userId: text("user_id")

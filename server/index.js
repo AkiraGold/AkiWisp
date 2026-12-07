@@ -1,65 +1,165 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import {
+  getRequestUserId,
+  runWithUserId,
+} from "./authContext.js";
+import {
   countChats,
   deleteChat,
-  listChatsForLocalUser,
+  listChatsForUser,
   listMemoryEntries,
   replaceAllChats,
   replaceMemoryEntries,
 } from "./chatStore.js";
 import { bridgeToken } from "./bridge/discover.js";
 import { handleChatCompletions } from "./completions.js";
-import { listEnabledModels } from "./credentials.js";
+import {
+  disableProviderGrants,
+  ensureAnthropicCredentialAndGrants,
+  ensureGroqCredentialAndGrants,
+  listEnabledModels,
+} from "./credentials.js";
 import { getCurrentDateTime } from "./datetime.js";
 import { geocodePlace } from "./geocode.js";
-import { getDefaultGroqModelId } from "./models/groqCatalog.js";
-import { assertLocalApiRequest } from "./requestGuard.js";
+import { ANTHROPIC_PROVIDER } from "./models/anthropicCatalog.js";
+import {
+  GROQ_PROVIDER,
+  getDefaultGroqModelId,
+} from "./models/groqCatalog.js";
+import { isAllowedWebOrigin } from "./lanOrigin.js";
+import {
+  apiAccessToken,
+  assertLocalApiRequest,
+  isLoopbackBind,
+  tokensMatch,
+} from "./requestGuard.js";
+import {
+  getProviderKeyStatus,
+  migrateLegacyProviderKeysFile,
+  setStoredProviderKeys,
+} from "./secretsStore.js";
 import { executeToolCall } from "./tools/index.js";
 import { getUsageSnapshot } from "./usage.js";
-import { LOCAL_USER_ID } from "./user.js";
 
 const app = new Hono();
 const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || "127.0.0.1";
 
+if (!isLoopbackBind(HOST) && !apiAccessToken()) {
+  console.error(
+    `Refusing to bind HOST=${HOST} without AKI_WISP_API_TOKEN. Use 127.0.0.1 or set a bearer token.`
+  );
+  process.exit(1);
+}
+
 app.use(
   "*",
   cors({
-    origin: [
-      "http://localhost:5173",
-      "http://localhost:5174",
-      "http://127.0.0.1:5173",
-      "http://127.0.0.1:5174",
+    origin: (origin) => {
+      if (!origin) return true;
+      return isAllowedWebOrigin(origin) ? origin : null;
+    },
+    allowHeaders: [
+      "Content-Type",
+      "Authorization",
+      "X-AkiWisp-Api-Token",
+      "X-AkiWisp-Bridge-Token",
     ],
-    allowHeaders: ["Content-Type"],
     allowMethods: ["GET", "PUT", "POST", "PATCH", "DELETE", "OPTIONS"],
   })
 );
 
 app.use("/api/*", async (c, next) => {
   if (c.req.method === "OPTIONS") return next();
+  const path = c.req.path;
+  const isBridgeTools = path === "/api/bridge/tools";
   const blocked = assertLocalApiRequest(c, {
     requireJson: ["POST", "PUT", "PATCH"].includes(c.req.method),
+    skipApiToken: isBridgeTools,
   });
   if (blocked) return blocked;
-  return next();
+
+  const userId = getRequestUserId(c);
+  c.set("userId", userId);
+  return runWithUserId(userId, () => next());
 });
 
 app.get("/api/health", (c) =>
   c.json({
     ok: true,
-    userId: LOCAL_USER_ID,
+    userId: c.get("userId"),
     now: getCurrentDateTime(),
   })
 );
 
 app.get("/api/models", async (c) => {
-  const models = await listEnabledModels();
+  const models = await listEnabledModels(c.get("userId"));
   return c.json({
     models,
     defaultModelId: getDefaultGroqModelId(),
   });
+});
+
+app.get("/api/settings/keys", async (c) => {
+  try {
+    const keys = await getProviderKeyStatus(c.get("userId"));
+    return c.json({ keys });
+  } catch (error) {
+    return c.json(
+      { error: { message: error.message || String(error) } },
+      error.code === "SECRETS_KEY_MISSING" || error.code === "SECRETS_KEY_INVALID"
+        ? 503
+        : 500
+    );
+  }
+});
+
+app.put("/api/settings/keys", async (c) => {
+  const userId = c.get("userId");
+  const body = await c.req.json().catch(() => ({}));
+  const patch = {};
+  if (Object.prototype.hasOwnProperty.call(body, "groq")) {
+    patch.groq = body.groq;
+  }
+  if (Object.prototype.hasOwnProperty.call(body, "anthropic")) {
+    patch.anthropic = body.anthropic;
+  }
+  if (!Object.keys(patch).length) {
+    return c.json(
+      { error: { message: "Provide groq and/or anthropic fields" } },
+      400
+    );
+  }
+
+  let keys;
+  try {
+    keys = await setStoredProviderKeys(patch, userId);
+  } catch (error) {
+    return c.json(
+      { error: { message: error.message || String(error) } },
+      error.code === "SECRETS_KEY_MISSING" || error.code === "SECRETS_KEY_INVALID"
+        ? 503
+        : 500
+    );
+  }
+
+  try {
+    if (Object.prototype.hasOwnProperty.call(patch, "groq")) {
+      if (keys.groq.configured) await ensureGroqCredentialAndGrants(userId);
+      else await disableProviderGrants(GROQ_PROVIDER, userId);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, "anthropic")) {
+      if (keys.anthropic.configured) {
+        await ensureAnthropicCredentialAndGrants(userId);
+      } else {
+        await disableProviderGrants(ANTHROPIC_PROVIDER, userId);
+      }
+    }
+  } catch (error) {
+    console.error("Key grant refresh failed:", error);
+  }
+  return c.json({ keys });
 });
 
 app.get("/api/usage", async (c) => {
@@ -78,43 +178,54 @@ app.get("/api/geocode", async (c) => {
 });
 
 app.get("/api/chats", async (c) => {
-  const chats = await listChatsForLocalUser();
+  const chats = await listChatsForUser(c.get("userId"));
   return c.json({ chats });
 });
 
 app.put("/api/chats", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const chats = await replaceAllChats(body.chats || []);
+  const chats = await replaceAllChats(body.chats || [], c.get("userId"));
   return c.json({ chats });
 });
 
 app.delete("/api/chats/:id", async (c) => {
-  await deleteChat(c.req.param("id"));
-  return c.json({ ok: true });
+  try {
+    await deleteChat(c.req.param("id"), c.get("userId"));
+    return c.json({ ok: true });
+  } catch (error) {
+    return c.json(
+      { error: { message: error.message || String(error) } },
+      error.status || 500
+    );
+  }
 });
 
 app.get("/api/memory", async (c) => {
-  const entries = await listMemoryEntries();
+  const entries = await listMemoryEntries(c.get("userId"));
   return c.json({ entries });
 });
 
 app.put("/api/memory", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const entries = await replaceMemoryEntries(body.entries || []);
+  const entries = await replaceMemoryEntries(
+    body.entries || [],
+    c.get("userId")
+  );
   return c.json({ entries });
 });
 
 app.post("/api/import/local", async (c) => {
-  const existing = await countChats();
+  const userId = c.get("userId");
+  const existing = await countChats(userId);
   if (existing > 0) {
-    const chats = await listChatsForLocalUser();
-    const entries = await listMemoryEntries();
+    const chats = await listChatsForUser(userId);
+    const entries = await listMemoryEntries(userId);
     return c.json({ imported: false, reason: "db_not_empty", chats, entries });
   }
 
   const body = await c.req.json().catch(() => ({}));
-  const chats = await replaceAllChats(body.chats || []);
-  const entries = await replaceMemoryEntries(body.entries || []);
+  const chats = await replaceAllChats(body.chats || [], userId);
+  const entries = await replaceMemoryEntries(body.entries || [], userId);
   return c.json({ imported: true, chats, entries });
 });
 
@@ -172,7 +283,7 @@ app.post("/api/bridge/tools", async (c) => {
   const provided =
     c.req.header("x-akiwisp-bridge-token") ||
     String(c.req.header("authorization") || "").replace(/^Bearer\s+/i, "");
-  if (!expected || provided !== expected) {
+  if (!expected || !tokensMatch(provided, expected)) {
     return c.json({ error: { message: "Unauthorized" } }, 401);
   }
 
@@ -195,6 +306,21 @@ app.post("/api/bridge/tools", async (c) => {
 });
 
 app.post("/api/chat/completions", (c) => handleChatCompletions(c));
+
+try {
+  await migrateLegacyProviderKeysFile();
+} catch (error) {
+  if (
+    error?.code === "SECRETS_KEY_MISSING" ||
+    error?.code === "SECRETS_KEY_INVALID"
+  ) {
+    console.warn(
+      `${error.message} Provider keys stay unavailable until it is set.`
+    );
+  } else {
+    console.error("Provider key migration on boot failed:", error);
+  }
+}
 
 export default {
   port: PORT,

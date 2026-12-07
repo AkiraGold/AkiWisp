@@ -11,12 +11,12 @@ Groq chat UI (Vite + React) with a Bun API, Postgres, and web tools.
 
 ```bash
 bun install
-cp .env.example .env   # set GROQ_API_KEY
+cp .env.example .env
 bun run setup          # docker up + migrate + seed
 bun run dev            # API (:8787) + Vite
 ```
 
-Open the Vite URL (usually http://localhost:5173).
+Open the Vite URL (usually http://localhost:5173). Add your Groq / Anthropic keys in **Keys** (header). They are stored encrypted per user in Postgres (`AKI_WISP_SECRETS_KEY` in `.env`). The Apple Siri bridge stays machine-local.
 
 ## Scripts
 

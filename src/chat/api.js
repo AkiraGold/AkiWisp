@@ -1,15 +1,24 @@
+import { apiAuthHeaders } from "./accessToken";
+
 async function api(path, { method = "GET", body } = {}) {
   const response = await fetch(path, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers: {
+      ...apiAuthHeaders(),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message =
-      data?.error?.message || data?.message || `API ${method} ${path} failed (${response.status})`;
-    throw new Error(message);
+      data?.error?.message ||
+      data?.message ||
+      `API ${method} ${path} failed (${response.status})`;
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
@@ -62,5 +71,15 @@ export function fetchModels() {
 export function fetchGeocode(query) {
   return api(`/api/geocode?q=${encodeURIComponent(query)}`).then(
     (data) => data.result || null
+  );
+}
+
+export function fetchProviderKeys() {
+  return api("/api/settings/keys").then((data) => data.keys || null);
+}
+
+export function putProviderKeys(patch) {
+  return api("/api/settings/keys", { method: "PUT", body: patch }).then(
+    (data) => data.keys || null
   );
 }
