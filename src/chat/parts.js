@@ -38,9 +38,7 @@ function fenceTitle(lang, body) {
       const title = String(data.title).trim();
       if (title) return title.slice(0, 80);
     }
-  } catch {
-    // not JSON — fall through
-  }
+  } catch {}
   return lang || "fence";
 }
 
@@ -77,6 +75,19 @@ export function normalizeParts(parts) {
       });
       continue;
     }
+    if (part.type === "retrieval") {
+      const text = String(part.text || "").trim();
+      if (!text) continue;
+      out.push({
+        type: "retrieval",
+        id: String(part.id || `memory-${out.length}`),
+        text,
+        ...(part.kind ? { kind: String(part.kind) } : {}),
+        ...(part.chatTitle ? { chatTitle: String(part.chatTitle) } : {}),
+        ...(typeof part.score === "number" ? { score: part.score } : {}),
+      });
+      continue;
+    }
     if (part.type === "text") {
       const text = String(part.text || "");
       if (!text) continue;
@@ -84,6 +95,20 @@ export function normalizeParts(parts) {
     }
   }
   return out;
+}
+
+export function retrievalPartsFromHits(hits = []) {
+  if (!Array.isArray(hits)) return [];
+  return normalizeParts(
+    hits.map((hit, index) => ({
+      type: "retrieval",
+      id: hit?.id || `memory-${index}`,
+      text: hit?.text || "",
+      kind: hit?.kind,
+      chatTitle: hit?.chatTitle,
+      score: hit?.score,
+    }))
+  );
 }
 
 export function toolPartsFromTrace(trace = []) {
@@ -166,12 +191,23 @@ export function fencePartsFromContent(content) {
 
 export function withFenceParts(parts, content) {
   const base = normalizeParts(parts).filter(
-    (part) => part.type === "tool" || part.type === "text"
+    (part) =>
+      part.type === "tool" || part.type === "text" || part.type === "retrieval"
   );
   return normalizeParts([...base, ...fencePartsFromContent(content)]);
 }
 
-/** Prefer stored fence parts; fall back to parsing content for older messages. */
+export function withMessageParts(parts, content, retrievalHits = []) {
+  const toolsAndText = normalizeParts(parts).filter(
+    (part) => part.type === "tool" || part.type === "text"
+  );
+  return normalizeParts([
+    ...retrievalPartsFromHits(retrievalHits),
+    ...toolsAndText,
+    ...fencePartsFromContent(content),
+  ]);
+}
+
 export function fenceArtifactsForMessage(message) {
   const stored = normalizeParts(message?.parts).filter(
     (part) => part.type === "fence"

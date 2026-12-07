@@ -72,6 +72,8 @@ const ok =
   /trump/i.test(recall.block) &&
   recall.hasFacts === true &&
   recall.fromOtherChats > 0 &&
+  Array.isArray(recall.hits) &&
+  recall.hits.some((hit) => hit.kind === "fact" && /trump/i.test(hit.text)) &&
   /^Relevant memory[^\n]*:\n- [^\n]*fact:/i.test(recall.block);
 
 if (!ok) {

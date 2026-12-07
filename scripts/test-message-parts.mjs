@@ -5,6 +5,8 @@ import {
   normalizeParts,
   fencePartsFromContent,
   withFenceParts,
+  withMessageParts,
+  retrievalPartsFromHits,
   fenceArtifactsForMessage,
 } from "../src/chat/parts.js";
 import { createChat, createMessage, normalizeChat } from "../src/chat/storage.js";
@@ -81,6 +83,19 @@ const mergedOk =
 const legacyMsg = createMessage("assistant", fencedContent);
 const legacyOk = fenceArtifactsForMessage(legacyMsg).length === 2;
 
+const retrieval = retrievalPartsFromHits([
+  { id: "m1", text: "Favorite color is cerulean", kind: "fact", chatTitle: "Colors", score: 4.2 },
+]);
+const withRetrieval = withMessageParts(parts, fencedContent, [
+  { id: "m1", text: "Favorite color is cerulean", kind: "fact", chatTitle: "Colors", score: 4.2 },
+]);
+const retrievalOk =
+  retrieval.length === 1 &&
+  retrieval[0].type === "retrieval" &&
+  withRetrieval.some((p) => p.type === "retrieval") &&
+  withRetrieval.filter((p) => p.type === "tool").length === 2 &&
+  withRetrieval.filter((p) => p.type === "fence").length === 2;
+
 console.log({
   okShape,
   roundTrip,
@@ -91,9 +106,11 @@ console.log({
   fenceOk,
   mergedOk,
   legacyOk,
+  retrievalOk,
   parts,
   siriParts,
   fences,
+  withRetrieval,
 });
 
 if (
@@ -106,7 +123,8 @@ if (
     siriOk &&
     fenceOk &&
     mergedOk &&
-    legacyOk
+    legacyOk &&
+    retrievalOk
   )
 ) {
   process.exit(1);

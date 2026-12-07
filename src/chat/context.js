@@ -122,7 +122,13 @@ export function buildApiMessages(chat, nextUserMessage) {
     currentChatOnly,
   });
   if (placesSkill && recall.block && STALE_EMPTY_RESULT_RE.test(recall.block)) {
-    recall = { block: "", count: 0, fromOtherChats: 0, hasFacts: false };
+    recall = {
+      block: "",
+      count: 0,
+      fromOtherChats: 0,
+      hasFacts: false,
+      hits: [],
+    };
   }
   let memoryMessages = [recall.block, summary].filter(Boolean);
 
@@ -143,7 +149,13 @@ export function buildApiMessages(chat, nextUserMessage) {
       currentChatOnly,
     });
     if (placesSkill && recall.block && STALE_EMPTY_RESULT_RE.test(recall.block)) {
-      recall = { block: "", count: 0, fromOtherChats: 0, hasFacts: false };
+      recall = {
+        block: "",
+        count: 0,
+        fromOtherChats: 0,
+        hasFacts: false,
+        hits: [],
+      };
     }
     memoryMessages = [recall.block, summary].filter(Boolean);
   }
@@ -199,6 +211,7 @@ export function buildApiMessages(chat, nextUserMessage) {
       usedCompressedSummary,
       retrievedCount: recall.count,
       fromOtherChats: recall.fromOtherChats,
+      retrievalHits: Array.isArray(recall.hits) ? recall.hits : [],
       messageCount: messages.length,
       estimatedPromptTokens,
       packBudgetTokens: budget,

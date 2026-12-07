@@ -31,7 +31,10 @@ import {
   readLegacyLocalChats,
   readLegacyLocalMemory,
 } from "./storage";
-import { withFenceParts } from "./parts";
+import {
+  retrievalPartsFromHits,
+  withMessageParts,
+} from "./parts";
 import {
   formatFenceRepairPrompt,
   MAX_FENCE_RETRIES,
@@ -413,6 +416,11 @@ export function useChatSession({ onUsageChange } = {}) {
             },
             onParts: (nextParts) => {
               const targetId = activeAssistantId;
+              const liveParts = withMessageParts(
+                nextParts,
+                "",
+                request.contextMeta?.retrievalHits
+              );
               setChats((prevChats) =>
                 prevChats.map((chat) =>
                   chat.id === chatId
@@ -420,7 +428,11 @@ export function useChatSession({ onUsageChange } = {}) {
                         ...chat,
                         messages: chat.messages.map((message) =>
                           message.id === targetId
-                            ? { ...message, parts: nextParts, streaming: true }
+                            ? {
+                                ...message,
+                                parts: liveParts,
+                                streaming: true,
+                              }
                             : message
                         ),
                       }
@@ -443,9 +455,10 @@ export function useChatSession({ onUsageChange } = {}) {
           }
 
           const messageUsage = toMessageUsage(completion.usage);
-          const messageParts = withFenceParts(
+          const messageParts = withMessageParts(
             completion.parts,
-            completion.content
+            completion.content,
+            request.contextMeta?.retrievalHits
           );
           const validation = validateRichFences(completion.content);
           const canRetry =
@@ -667,15 +680,16 @@ export function useChatSession({ onUsageChange } = {}) {
       if (!currentChat) return;
 
       const userMessage = createMessage("user", trimmed);
-      const assistantMessage = createMessage("assistant", "", {
-        streaming: true,
-      });
       const nextMessages = [...currentChat.messages, userMessage];
       const isFirstUserMessage =
         currentChat.messages.filter((m) => m.role !== "system").length === 0;
       const chatId = activeChat;
       const model = resolveModelId(currentChat);
       const request = buildApiMessages(currentChat, userMessage);
+      const assistantMessage = createMessage("assistant", "", {
+        streaming: true,
+        parts: retrievalPartsFromHits(request.contextMeta?.retrievalHits),
+      });
 
       setContextMeta(request.contextMeta || null);
       setLastRequest({
@@ -739,10 +753,11 @@ export function useChatSession({ onUsageChange } = {}) {
       ...currentChat,
       messages: messagesWithoutLastAssistant,
     };
+    const request = buildApiMessages(baseChat, lastUser);
     const assistantMessage = createMessage("assistant", "", {
       streaming: true,
+      parts: retrievalPartsFromHits(request.contextMeta?.retrievalHits),
     });
-    const request = buildApiMessages(baseChat, lastUser);
     const chatId = activeChat;
 
     setContextMeta(request.contextMeta || null);

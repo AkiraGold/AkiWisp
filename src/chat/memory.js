@@ -372,25 +372,92 @@ export function seedGlobalMemoryFromChats(chats = []) {
   return rebuildGlobalMemoryFromChats(chats);
 }
 
-function scoreEntry(queryTerms, entry, currentChatId) {
+const SCORE_FLOOR = 1.15;
+const EMPTY_RECALL = {
+  block: "",
+  count: 0,
+  fromOtherChats: 0,
+  hasFacts: false,
+  hits: [],
+};
+
+function buildIdf(corpus) {
+  const n = Math.max(1, corpus.length);
+  const df = new Map();
+  for (const entry of corpus) {
+    for (const term of new Set(entry.terms || [])) {
+      df.set(term, (df.get(term) || 0) + 1);
+    }
+  }
+  const idf = new Map();
+  for (const [term, count] of df) {
+    idf.set(term, Math.log(1 + n / count));
+  }
+  return idf;
+}
+
+function termHitWeight(queryTerm, termSet) {
+  if (termSet.has(queryTerm)) return 1;
+  for (const term of termSet) {
+    if (term.length < 3 || queryTerm.length < 3) continue;
+    if (term.startsWith(queryTerm) || queryTerm.startsWith(term)) return 0.55;
+  }
+  return 0;
+}
+
+function scoreEntry(queryTerms, entry, currentChatId, idf, nowMs) {
   if (!queryTerms.length) return 0;
   const termSet = new Set(entry.terms || []);
-  let score = queryTerms.reduce((sum, term) => {
-    if (!termSet.has(term)) return sum;
-    const base = entry.role === "user" ? 2 : 1;
-    return sum + base;
-  }, 0);
+  let lexical = 0;
+  let matched = 0;
 
-  if (score <= 0) return 0;
+  for (const term of queryTerms) {
+    const hit = termHitWeight(term, termSet);
+    if (hit <= 0) continue;
+    matched += 1;
+    const rarity = idf.get(term) ?? Math.log(1 + 12);
+    const roleBoost = entry.role === "user" ? 1.35 : 1;
+    lexical += hit * rarity * roleBoost;
+  }
 
-  if (entry.kind === "fact") score += 8;
-  if (entry.kind === "exchange") score += 1.5;
+  if (matched === 0) return 0;
 
-  if (entry.chatId != null && entry.chatId !== currentChatId) {
-    score += 0.5;
+  let score = lexical;
+  if (entry.kind === "fact") score += 3.2;
+  if (entry.kind === "exchange") score += 0.75;
+
+  if (entry.chatId === currentChatId) {
+    score += 0.3;
+  } else if (
+    entry.chatId != null &&
+    entry.chatId !== currentChatId &&
+    lexical >= 1.4
+  ) {
+    score += 0.35;
+  }
+
+  const created = Date.parse(entry.createdAt || "") || 0;
+  if (created > 0 && nowMs > 0) {
+    const ageDays = Math.max(0, (nowMs - created) / 86_400_000);
+    const recency = Math.exp(-ageDays / 21);
+    score *= 0.82 + 0.18 * recency;
   }
 
   return score;
+}
+
+function hitFromMatch({ entry, score }, currentChatId) {
+  return {
+    id: entry.id,
+    text: entry.text,
+    kind: entry.kind,
+    chatTitle:
+      entry.chatId != null && entry.chatId !== currentChatId
+        ? entry.chatTitle || ""
+        : "",
+    chatId: entry.chatId ?? null,
+    score: Math.round(score * 1000) / 1000,
+  };
 }
 
 export function retrieveRelevantMemory(
@@ -399,26 +466,31 @@ export function retrieveRelevantMemory(
 ) {
   const queryTerms = extractTerms(query);
   if (!queryTerms.length) {
-    return { block: "", count: 0, fromOtherChats: 0 };
+    return { ...EMPTY_RECALL };
   }
 
   const exclude = new Set(
     excludeTexts.map((text) => normalizePreview(text, CONTEXT_LIMITS.memoryEntryChars))
   );
 
-  const scored = loadGlobalMemory()
+  const corpus = loadGlobalMemory()
     .filter((entry) => !exclude.has(entry.text))
     // Never recall empty lookup failures — small models treat them as facts.
     .filter((entry) => !isEmptyLookupText(entry.text))
     .filter((entry) => {
       if (!currentChatOnly) return true;
       return entry.chatId == null || entry.chatId === currentChatId;
-    })
+    });
+
+  const idf = buildIdf(corpus);
+  const nowMs = Date.now();
+
+  const scored = corpus
     .map((entry) => ({
       entry,
-      score: scoreEntry(queryTerms, entry, currentChatId),
+      score: scoreEntry(queryTerms, entry, currentChatId, idf, nowMs),
     }))
-    .filter((item) => item.score > 0)
+    .filter((item) => item.score >= SCORE_FLOOR)
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
       return String(b.entry.createdAt).localeCompare(String(a.entry.createdAt));
@@ -433,7 +505,7 @@ export function retrieveRelevantMemory(
   ];
 
   if (!matches.length) {
-    return { block: "", count: 0, fromOtherChats: 0 };
+    return { ...EMPTY_RECALL };
   }
 
   const fromOtherChats = matches.filter(
@@ -464,5 +536,6 @@ export function retrieveRelevantMemory(
     count: matches.length,
     fromOtherChats,
     hasFacts,
+    hits: matches.map((match) => hitFromMatch(match, currentChatId)),
   };
 }

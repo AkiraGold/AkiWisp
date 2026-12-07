@@ -14,9 +14,21 @@ import { Input } from "@/components/ui/input";
 
 function PartsStrip({ parts, fences, activeFenceId, onOpenFence }) {
   const tools = (parts || []).filter((part) => part?.type === "tool");
-  if (!tools.length && !fences?.length) return null;
+  const memories = (parts || []).filter((part) => part?.type === "retrieval");
+  if (!tools.length && !fences?.length && !memories.length) return null;
   return (
     <div className="mb-2 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+      {memories.map((part) => (
+        <span
+          key={part.id}
+          className="rounded border border-border/50 bg-muted/30 px-1.5 py-0.5"
+          title={part.text}
+        >
+          memory
+          {part.kind === "fact" ? " · fact" : ""}
+          {part.chatTitle ? ` · ${part.chatTitle}` : ""}
+        </span>
+      ))}
       {tools.map((part) => (
         <span
           key={part.id || part.name}
