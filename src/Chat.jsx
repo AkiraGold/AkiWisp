@@ -9,8 +9,26 @@ import { fenceArtifactsForMessage } from "./chat/parts";
 import MarkdownMessage from "./MarkdownMessage";
 import { ChatUiActionsProvider } from "./markdown/chatUiActions";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useDevChrome } from "./devChrome";
+
+const STARTERS = [
+  {
+    title: "Nearby cafes",
+    hint: "Places near Brno main station",
+    prompt: "List 2 cafes near Brno main station",
+  },
+  {
+    title: "Pick up the thread",
+    hint: "What we talked about lately",
+    prompt: "What did we talk about recently?",
+  },
+  {
+    title: "Right now",
+    hint: "Date and local time",
+    prompt: "What's the date and time right now?",
+  },
+];
 
 function PartsStrip({ parts, fences, activeFenceId, onOpenFence }) {
   const tools = (parts || []).filter((part) => part?.type === "tool");
@@ -21,7 +39,7 @@ function PartsStrip({ parts, fences, activeFenceId, onOpenFence }) {
       {memories.map((part) => (
         <span
           key={part.id}
-          className="rounded border border-border/50 bg-muted/30 px-1.5 py-0.5"
+          className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5"
           title={part.text}
         >
           memory
@@ -32,7 +50,7 @@ function PartsStrip({ parts, fences, activeFenceId, onOpenFence }) {
       {tools.map((part) => (
         <span
           key={part.id || part.name}
-          className={`rounded border px-1.5 py-0.5 tabular-nums ${
+          className={`rounded-md border px-1.5 py-0.5 tabular-nums ${
             part.ok === false
               ? "border-destructive/40 text-destructive"
               : "border-border/70 bg-muted/40"
@@ -48,9 +66,9 @@ function PartsStrip({ parts, fences, activeFenceId, onOpenFence }) {
           key={part.id}
           type="button"
           onClick={() => onOpenFence?.(part)}
-          className={`rounded border px-1.5 py-0.5 tabular-nums ${
+          className={`rounded-md border px-1.5 py-0.5 tabular-nums transition-colors ${
             activeFenceId === part.id
-              ? "border-foreground/40 bg-foreground/5 text-foreground"
+              ? "border-mark/50 bg-mark/10 text-foreground"
               : "border-border/70 bg-muted/40 hover:bg-muted"
           }`}
           title={part.title !== part.lang ? part.title : undefined}
@@ -67,10 +85,10 @@ function ArtifactPanel({ artifact, onClose }) {
   const fenced = `\`\`\`${artifact.lang}\n${artifact.body}\n\`\`\``;
   return (
     <aside
-      className="flex w-[min(22rem,42vw)] shrink-0 flex-col border-l bg-background"
+      className="flex w-[min(22rem,42vw)] shrink-0 flex-col border-l border-border/80 bg-card"
       aria-label="Artifact"
     >
-      <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+      <div className="flex items-center justify-between gap-2 border-b border-border/80 px-3 py-2.5">
         <div className="min-w-0">
           <div className="truncate text-sm font-medium">{artifact.title}</div>
           <div className="text-[11px] text-muted-foreground">{artifact.lang}</div>
@@ -78,14 +96,14 @@ function ArtifactPanel({ artifact, onClose }) {
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            className="rounded border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted"
+            className="rounded-md border border-border/80 px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted"
             onClick={() => navigator.clipboard?.writeText(artifact.body)}
           >
             Copy
           </button>
           <button
             type="button"
-            className="rounded border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted"
+            className="rounded-md border border-border/80 px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted"
             onClick={onClose}
             aria-label="Close artifact"
           >
@@ -100,7 +118,47 @@ function ArtifactPanel({ artifact, onClose }) {
   );
 }
 
-const ChatApp = ({ onUsageChange, onModelChange }) => {
+function Composer({
+  userInput,
+  setUserInput,
+  isSending,
+  onSubmit,
+  onStop,
+  centered = false,
+  autoFocus = false,
+}) {
+  return (
+    <form
+      onSubmit={onSubmit}
+      className={`flex items-end gap-2 rounded-xl border border-border/90 bg-card p-2 shadow-[0_10px_30px_-22px_rgba(26,53,48,0.45)] transition-[box-shadow,border-color] focus-within:border-mark/45 focus-within:shadow-[0_12px_34px_-20px_rgba(228,87,46,0.35)] ${
+        centered ? "w-full" : ""
+      }`}
+    >
+      <Input
+        type="text"
+        value={userInput}
+        onChange={(e) => setUserInput(e.target.value)}
+        placeholder={
+          isSending ? "Streaming… (Stop to cancel)" : "Ask AkiWisp…"
+        }
+        className="h-11 flex-grow border-0 bg-transparent shadow-none focus-visible:ring-0"
+        disabled={isSending}
+        autoFocus={autoFocus}
+      />
+      {isSending ? (
+        <Button type="button" variant="secondary" onClick={onStop}>
+          Stop
+        </Button>
+      ) : (
+        <Button type="submit" disabled={!userInput.trim()} className="min-w-20">
+          Send
+        </Button>
+      )}
+    </form>
+  );
+}
+
+const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
   const {
     chats,
     models,
@@ -132,6 +190,9 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
     regenerateLastReply,
     canRegenerate,
   } = useChatSession({ onUsageChange });
+
+  const { enabled: developerChrome, setEnabled: setDeveloperChrome } =
+    useDevChrome();
 
   useEffect(() => {
     if (!activeModelId) return;
@@ -207,105 +268,134 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
     sendMessage(userInput);
   };
 
+  const isEmptyChat = Boolean(activeChat) && activeMessages.length === 0;
+  const activeTitle =
+    chats.find((chat) => chat.id === activeChat)?.title || "AkiWisp";
+
   return (
-    <div className={`flex h-[calc(100vh-3.5rem)] ${isResizing ? "select-none" : ""}`}>
+    <div className={`flex h-full min-h-0 w-full min-w-0 flex-1 ${isResizing ? "select-none" : ""}`}>
       <aside
-        className="shrink-0 bg-sidebar text-sidebar-foreground p-4 overflow-auto"
+        className="flex shrink-0 flex-col bg-sidebar text-sidebar-foreground"
         style={{ width: sidebarWidth }}
       >
-        <h2 className="text-lg font-semibold mb-2">Chats</h2>
-        {!ready ? (
-          <p className="text-xs text-muted-foreground mb-2">Loading chats…</p>
-        ) : null}
-        {bootError ? (
-          <p className="text-xs text-destructive mb-2">{bootError}</p>
-        ) : null}
-        <Button
-          className="w-full my-2"
-          onClick={createNewChat}
-          disabled={isSending || !ready || Boolean(bootError)}
-        >
-          New Chat
-        </Button>
-        <ul className="space-y-1">
-          {chats.map((chat) => (
-            <li
-              key={chat.id}
-              className={`group flex items-center gap-1 rounded-md text-sm ${
-                isSending ? "opacity-60" : ""
-              } ${
-                activeChat === chat.id
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                  : "hover:bg-sidebar-accent/60"
-              }`}
+        <div className="border-b border-sidebar-border/80 px-4 pb-4 pt-5">
+          <div className="flex items-center gap-2.5">
+            <span
+              className="flex size-8 items-center justify-center rounded-lg bg-mark text-sm font-semibold text-primary-foreground"
+              aria-hidden
             >
-              {renamingId === chat.id ? (
-                <input
-                  ref={renameInputRef}
-                  value={renameDraft}
-                  onChange={(e) => setRenameDraft(e.target.value)}
-                  onBlur={commitRename}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      commitRename();
-                    }
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      cancelRename();
-                    }
-                  }}
-                  className="m-1 w-full min-w-0 rounded border border-sidebar-border bg-background px-2 py-1 text-sm text-foreground"
-                  aria-label="Rename chat"
-                />
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className={`min-w-0 flex-1 truncate px-2 py-2 text-left ${
-                      isSending ? "cursor-not-allowed" : "cursor-pointer"
-                    }`}
-                    onClick={() => selectChat(chat.id)}
-                    onDoubleClick={(e) => startRename(chat, e)}
-                    disabled={isSending}
-                  >
-                    {chat.title}
-                  </button>
-                  <button
-                    type="button"
-                    className="shrink-0 rounded px-1.5 py-1 text-xs opacity-0 group-hover:opacity-100 hover:bg-black/10"
-                    onClick={(e) => startRename(chat, e)}
-                    disabled={isSending}
-                    aria-label={`Rename ${chat.title}`}
-                    title="Rename"
-                  >
-                    ✎
-                  </button>
-                  <button
-                    type="button"
-                    className="mr-1 shrink-0 rounded px-1.5 py-1 text-xs opacity-0 group-hover:opacity-100 hover:bg-black/10"
-                    onClick={(e) => clearChatMemory(chat.id, e)}
-                    disabled={isSending}
-                    aria-label={`Forget memory for ${chat.title}`}
-                    title="Forget Memory"
-                  >
-                    ⌫
-                  </button>
-                  <button
-                    type="button"
-                    className="mr-1 shrink-0 rounded px-1.5 py-1 text-xs opacity-0 group-hover:opacity-100 hover:bg-black/10"
-                    onClick={(e) => deleteChat(chat.id, e)}
-                    disabled={isSending}
-                    aria-label={`Delete ${chat.title}`}
-                    title="Delete"
-                  >
-                    ×
-                  </button>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
+              A
+            </span>
+            <div className="min-w-0">
+              <div className="font-display text-lg font-medium leading-none tracking-tight">
+                AkiWisp
+              </div>
+              <div className="mt-1 text-[11px] text-sidebar-foreground/55">
+                Ask. Check. Keep going.
+              </div>
+            </div>
+          </div>
+          <Button
+            className="mt-4 w-full bg-mark text-primary-foreground hover:bg-mark/90"
+            onClick={createNewChat}
+            disabled={isSending || !ready || Boolean(bootError)}
+          >
+            New chat
+          </Button>
+          {!ready ? (
+            <p className="mt-2 text-xs text-sidebar-foreground/55">
+              Loading chats…
+            </p>
+          ) : null}
+          {bootError ? (
+            <p className="mt-2 text-xs text-destructive">{bootError}</p>
+          ) : null}
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-auto px-3 py-3">
+          <div className="mb-2 px-1 text-[11px] font-medium tracking-wide text-sidebar-foreground/45">
+            Recent
+          </div>
+          <ul className="space-y-0.5">
+            {chats.map((chat) => (
+              <li
+                key={chat.id}
+                className={`group flex items-center gap-0.5 rounded-lg text-sm ${
+                  isSending ? "opacity-60" : ""
+                } ${
+                  activeChat === chat.id
+                    ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                    : "hover:bg-sidebar-accent/55"
+                }`}
+              >
+                {renamingId === chat.id ? (
+                  <input
+                    ref={renameInputRef}
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onBlur={commitRename}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        commitRename();
+                      }
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        cancelRename();
+                      }
+                    }}
+                    className="m-1 w-full min-w-0 rounded-md border border-sidebar-border bg-card px-2 py-1 text-sm text-foreground"
+                    aria-label="Rename chat"
+                  />
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className={`min-w-0 flex-1 truncate px-2.5 py-2 text-left ${
+                        isSending ? "cursor-not-allowed" : "cursor-pointer"
+                      }`}
+                      onClick={() => selectChat(chat.id)}
+                      onDoubleClick={(e) => startRename(chat, e)}
+                      disabled={isSending}
+                    >
+                      {chat.title}
+                    </button>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-md px-1.5 py-1 text-xs opacity-0 group-hover:opacity-100 hover:bg-black/15"
+                      onClick={(e) => startRename(chat, e)}
+                      disabled={isSending}
+                      aria-label={`Rename ${chat.title}`}
+                      title="Rename"
+                    >
+                      ✎
+                    </button>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-md px-1.5 py-1 text-xs opacity-0 group-hover:opacity-100 hover:bg-black/15"
+                      onClick={(e) => clearChatMemory(chat.id, e)}
+                      disabled={isSending}
+                      aria-label={`Forget memory for ${chat.title}`}
+                      title="Forget Memory"
+                    >
+                      ⌫
+                    </button>
+                    <button
+                      type="button"
+                      className="mr-1 shrink-0 rounded-md px-1.5 py-1 text-xs opacity-0 group-hover:opacity-100 hover:bg-black/15"
+                      onClick={(e) => deleteChat(chat.id, e)}
+                      disabled={isSending}
+                      aria-label={`Delete ${chat.title}`}
+                      title="Delete"
+                    >
+                      ×
+                    </button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
       </aside>
 
       <div
@@ -334,165 +424,31 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
             );
           }
         }}
-        className={`w-1 shrink-0 cursor-col-resize bg-border hover:bg-ring/60 active:bg-ring ${
-          isResizing ? "bg-ring" : ""
+        className={`w-1.5 shrink-0 cursor-col-resize bg-transparent hover:bg-mark/35 active:bg-mark/50 ${
+          isResizing ? "bg-mark/50" : ""
         }`}
       />
 
-      <div className="flex min-w-0 flex-1">
-      <main className="flex-1 flex flex-col p-4 min-w-0">
-        <Card className="flex-grow overflow-auto bg-muted/40">
-          <CardContent className="pt-6 space-y-3">
-            <ChatUiActionsProvider
-              sendMessage={sendMessage}
-              isSending={isSending}
-            >
-              {!activeChat && (
-                <p className="text-muted-foreground">
-                  Select or create a chat to begin.
-                </p>
-              )}
-
-              {activeChat &&
-                activeMessages.map((msg, index) => {
-                  if (msg.role === "error") {
-                    return (
-                      <div
-                        key={msg.id || index}
-                        className="rounded-lg border border-destructive/40 bg-destructive/10 text-destructive px-3 py-2 text-sm mr-8"
-                        role="alert"
-                      >
-                        <div className="text-xs font-medium mb-1">Error</div>
-                        {msg.content}
-                      </div>
-                    );
-                  }
-
-                  const isLastAssistant =
-                    msg.role === "assistant" &&
-                    index === activeMessages.length - 1;
-                  const fences =
-                    msg.role === "assistant" && !msg.streaming
-                      ? fenceArtifactsForMessage(msg)
-                      : [];
-
-                  return (
-                    <div
-                      key={msg.id || index}
-                      className={`group/msg relative rounded-lg px-3 py-2 text-sm text-left overflow-x-auto ${
-                        msg.role === "user"
-                          ? "bg-primary text-primary-foreground ml-8"
-                          : msg.fenceInvalid
-                            ? "bg-muted/40 border border-dashed border-muted-foreground/40 mr-8 opacity-70"
-                            : "bg-background border mr-8"
-                      }`}
-                      title={
-                        msg.fenceInvalid
-                          ? `Invalid fence (dev, excluded from context)${
-                              msg.fenceErrors?.length
-                                ? `: ${msg.fenceErrors
-                                    .map((e) => `${e.lang}: ${e.message}`)
-                                    .join("; ")}`
-                                : ""
-                            }`
-                          : msg.usage
-                            ? [
-                                `${msg.usage.total} tokens (prompt ${msg.usage.prompt}, completion ${msg.usage.completion})`,
-                                msg.usage.costLabel
-                                  ? `est. ${msg.usage.costLabel} (${msg.usage.costCzkLabel})`
-                                  : null,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")
-                            : undefined
-                      }
-                    >
-                      <div className="text-xs font-medium opacity-70 mb-1 capitalize flex items-center justify-between gap-2">
-                        <span>
-                          {msg.role}
-                          {msg.streaming ? " · streaming" : ""}
-                          {msg.stopped ? " · stopped" : ""}
-                          {msg.fenceInvalid ? " · invalid fence · dev" : ""}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          {msg.usage && (
-                            <span className="font-normal opacity-0 group-hover/msg:opacity-70 transition-opacity tabular-nums">
-                              {msg.usage.costLabel
-                                ? `${msg.usage.costLabel} · ${msg.usage.total} tok`
-                                : `${msg.usage.total} tok`}
-                            </span>
-                          )}
-                          {isLastAssistant && canRegenerate && (
-                            <button
-                              type="button"
-                              className="font-normal opacity-0 group-hover/msg:opacity-70 hover:opacity-100 transition-opacity"
-                              onClick={regenerateLastReply}
-                            >
-                              Regenerate
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      {msg.role === "assistant" ? (
-                        <PartsStrip
-                          parts={msg.parts}
-                          fences={fences}
-                          activeFenceId={
-                            artifact?.messageId === msg.id
-                              ? artifact.part.id
-                              : null
-                          }
-                          onOpenFence={(part) =>
-                            setArtifact({ messageId: msg.id, part })
-                          }
-                        />
-                      ) : null}
-                      {msg.streaming && !msg.content ? (
-                        <span className="inline-flex items-center gap-1 text-muted-foreground">
-                          Thinking
-                          <span className="typing-dots">
-                            <span>.</span>
-                            <span>.</span>
-                            <span>.</span>
-                          </span>
-                        </span>
-                      ) : (
-                        <MarkdownMessage
-                          content={msg.content}
-                          streaming={Boolean(msg.streaming)}
-                          className={
-                            msg.role === "user"
-                              ? "markdown-body--on-primary"
-                              : ""
-                          }
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-
-              <div ref={messagesEndRef} />
-            </ChatUiActionsProvider>
-          </CardContent>
-        </Card>
-
-        {activeChat && (
-          <>
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <button
-                type="button"
-                className="rounded border px-2 py-1 hover:bg-muted disabled:opacity-50"
-                onClick={() => setShowContextPreview((v) => !v)}
-                disabled={!lastRequest || lastRequest.chatId !== activeChat}
-              >
-                {showContextPreview ? "Hide context" : "Show context"}
-              </button>
+      <div className="flex min-w-0 flex-1 bg-background">
+        <main className="flex min-w-0 flex-1 flex-col">
+          <header className="flex items-center justify-between gap-3 border-b border-border/70 px-4 py-3 sm:px-5">
+            <div className="min-w-0">
+              <h1 className="truncate font-display text-lg font-medium tracking-tight text-foreground">
+                {activeChat ? activeTitle : "AkiWisp"}
+              </h1>
+              <p className="truncate text-xs text-muted-foreground">
+                {activeChat
+                  ? "Chat workspace"
+                  : "Select or start a chat to begin"}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
               {models.length > 0 ? (
                 <select
                   value={activeModelId || ""}
                   onChange={(e) => setActiveChatModel(e.target.value)}
-                  disabled={isSending}
-                  className="rounded border bg-background px-2 py-1 text-xs text-foreground disabled:opacity-50"
+                  disabled={isSending || !activeChat}
+                  className="max-w-[10rem] rounded-md border border-border/80 bg-card px-2 py-1.5 text-xs text-foreground disabled:opacity-50"
                   aria-label="Chat model"
                 >
                   {models.map((model) => (
@@ -502,115 +458,358 @@ const ChatApp = ({ onUsageChange, onModelChange }) => {
                   ))}
                 </select>
               ) : null}
-              {canRegenerate && (
-                <button
-                  type="button"
-                  className="rounded border px-2 py-1 hover:bg-muted"
-                  onClick={regenerateLastReply}
-                >
-                  Regenerate
-                </button>
-              )}
+              {usageSlot}
+              <label
+                className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border/80 px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted"
+                title="Show fence source, tool traces, and context debug"
+              >
+                <input
+                  type="checkbox"
+                  className="size-3.5 accent-[var(--mark)]"
+                  checked={developerChrome}
+                  onChange={(e) => setDeveloperChrome(e.target.checked)}
+                />
+                Dev
+              </label>
             </div>
-            {(contextMeta?.retrievedCount > 0 ||
-              contextMeta?.usedCompressedSummary ||
-              contextMeta?.compressionRan) && (
-              <div className="mt-2 text-xs text-muted-foreground">
-                {contextMeta?.retrievedCount > 0 && (
-                  <>
-                    Used {contextMeta.retrievedCount}{" "}
-                    {contextMeta.retrievedCount === 1 ? "memory" : "memories"}
-                    {contextMeta.fromOtherChats > 0
-                      ? ` (${contextMeta.fromOtherChats} from other chats)`
-                      : ""}
-                    .{" "}
-                  </>
-                )}
-                {contextMeta?.compressionRan
-                  ? "Compressed older context for this chat."
-                  : contextMeta?.usedCompressedSummary
-                    ? "Using compressed chat memory."
-                    : null}
+          </header>
+
+          {isEmptyChat ? (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-8 sm:px-8">
+              <div className="wisp-enter w-full">
+                <p className="font-display text-3xl font-medium tracking-tight text-foreground sm:text-4xl">
+                  What’s on your mind?
+                </p>
+                <p className="mt-2 max-w-xl text-sm text-muted-foreground sm:text-base">
+                  Look things up, pull from past chats, or just think out loud.
+                </p>
+
+                <div className="mt-8">
+                  <Composer
+                    userInput={userInput}
+                    setUserInput={setUserInput}
+                    isSending={isSending}
+                    onSubmit={handleSubmit}
+                    onStop={stopGeneration}
+                    centered
+                    autoFocus
+                  />
+                </div>
+
+                <div className="mt-6 grid gap-3 sm:grid-cols-3">
+                  {STARTERS.map((starter) => (
+                    <button
+                      key={starter.title}
+                      type="button"
+                      disabled={isSending}
+                      onClick={() => sendMessage(starter.prompt)}
+                      className="group rounded-xl border border-border/80 bg-card px-3.5 py-3 text-left transition-colors hover:border-mark/40 hover:bg-accent/40 disabled:opacity-50"
+                    >
+                      <span className="mb-2 block size-2.5 rounded-sm bg-mark" />
+                      <span className="block text-sm font-semibold text-foreground">
+                        {starter.title}
+                      </span>
+                      <span className="mt-1 block text-xs leading-snug text-muted-foreground">
+                        {starter.hint}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            )}
-            {showContextPreview &&
-              lastRequest &&
-              lastRequest.chatId === activeChat && (
-                <div className="mt-2 max-h-48 overflow-auto rounded-md border bg-muted/40 p-2 text-xs">
-                  <div className="mb-2 flex flex-wrap gap-3 text-muted-foreground">
-                    <span>
-                      ~{lastRequest.contextMeta?.estimatedPromptTokens ?? "—"}
-                      {lastRequest.contextMeta?.packBudgetTokens
-                        ? `/${lastRequest.contextMeta.packBudgetTokens}`
-                        : ""}{" "}
-                      prompt tok
-                    </span>
-                    <span>
-                      {lastRequest.contextMeta?.messageCount ??
-                        lastRequest.messages.length}{" "}
-                      msgs
-                    </span>
-                    <span>
-                      omitted {lastRequest.contextMeta?.omittedCount ?? 0}
-                    </span>
-                    <span>
-                      summary{" "}
-                      {lastRequest.contextMeta?.usedSummary ? "yes" : "no"}
-                    </span>
-                    <span>
-                      compressed{" "}
-                      {lastRequest.contextMeta?.usedCompressedSummary ||
-                      contextMeta?.compressionRan
-                        ? "yes"
-                        : "no"}
-                    </span>
-                  </div>
-                  <div className="space-y-2">
-                    {lastRequest.messages.map((message, index) => (
-                      <div
-                        key={`${message.role}-${index}`}
-                        className="rounded border bg-background p-2"
-                      >
-                        <div className="mb-1 font-medium capitalize text-muted-foreground">
-                          {message.role}
-                        </div>
-                        <pre className="whitespace-pre-wrap break-words font-sans text-[11px] leading-snug">
-                          {message.content}
-                        </pre>
+            </div>
+          ) : (
+            <>
+              <div className="min-h-0 flex-1 overflow-auto px-4 py-5 sm:px-6">
+                <ChatUiActionsProvider
+                  sendMessage={sendMessage}
+                  isSending={isSending}
+                >
+                  {!activeChat && (
+                    <div className="flex h-full items-center justify-center">
+                      <p className="text-sm text-muted-foreground">
+                        Select or create a chat to begin.
+                      </p>
+                    </div>
+                  )}
+
+                  {activeChat && (
+                    <div className="w-full space-y-3">
+                      {activeMessages.map((msg, index) => {
+                        if (msg.role === "error") {
+                          return (
+                            <div
+                              key={msg.id || index}
+                              className="mr-8 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                              role="alert"
+                            >
+                              <div className="mb-1 text-xs font-medium">
+                                Error
+                              </div>
+                              {msg.content}
+                            </div>
+                          );
+                        }
+
+                        if (msg.fenceInvalid && !developerChrome) {
+                          return null;
+                        }
+
+                        if (
+                          msg.role === "assistant" &&
+                          !msg.content &&
+                          !msg.streaming &&
+                          !(developerChrome && msg.parts?.length)
+                        ) {
+                          return null;
+                        }
+
+                        const isLastAssistant =
+                          msg.role === "assistant" &&
+                          index === activeMessages.length - 1;
+                        const fences =
+                          developerChrome &&
+                          msg.role === "assistant" &&
+                          !msg.streaming
+                            ? fenceArtifactsForMessage(msg)
+                            : [];
+
+                        return (
+                          <div
+                            key={msg.id || index}
+                            className={`group/msg relative overflow-x-auto rounded-xl px-3.5 py-2.5 text-left text-sm ${
+                              msg.role === "user"
+                                ? "ml-8 bg-shell-ink text-primary-foreground"
+                                : msg.fenceInvalid
+                                  ? "mr-8 border border-dashed border-muted-foreground/40 bg-muted/40 opacity-70"
+                                  : "mr-8 border border-border/80 bg-card"
+                            }`}
+                            title={
+                              msg.fenceInvalid
+                                ? `Invalid fence (dev, excluded from context)${
+                                    msg.fenceErrors?.length
+                                      ? `: ${msg.fenceErrors
+                                          .map((e) => `${e.lang}: ${e.message}`)
+                                          .join("; ")}`
+                                      : ""
+                                  }`
+                                : developerChrome && msg.usage
+                                  ? [
+                                      `${msg.usage.total} tokens (prompt ${msg.usage.prompt}, completion ${msg.usage.completion})`,
+                                      msg.usage.costLabel
+                                        ? `est. ${msg.usage.costLabel} (${msg.usage.costCzkLabel})`
+                                        : null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")
+                                  : undefined
+                            }
+                          >
+                            {(developerChrome ||
+                              msg.streaming ||
+                              msg.stopped ||
+                              (isLastAssistant && canRegenerate)) && (
+                              <div className="mb-1 flex items-center justify-between gap-2 text-xs font-medium capitalize opacity-70">
+                                <span>
+                                  {developerChrome ? msg.role : null}
+                                  {msg.streaming
+                                    ? `${developerChrome ? " · " : ""}streaming`
+                                    : ""}
+                                  {msg.stopped
+                                    ? `${developerChrome || msg.streaming ? " · " : ""}stopped`
+                                    : ""}
+                                  {msg.fenceInvalid
+                                    ? " · invalid fence · dev"
+                                    : ""}
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  {developerChrome && msg.usage && (
+                                    <span className="font-normal tabular-nums opacity-0 transition-opacity group-hover/msg:opacity-70">
+                                      {msg.usage.costLabel
+                                        ? `${msg.usage.costLabel} · ${msg.usage.total} tok`
+                                        : `${msg.usage.total} tok`}
+                                    </span>
+                                  )}
+                                  {isLastAssistant && canRegenerate && (
+                                    <button
+                                      type="button"
+                                      className="font-normal opacity-0 transition-opacity hover:opacity-100 group-hover/msg:opacity-70"
+                                      onClick={regenerateLastReply}
+                                    >
+                                      Regenerate
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                            {developerChrome && msg.role === "assistant" ? (
+                              <PartsStrip
+                                parts={msg.parts}
+                                fences={fences}
+                                activeFenceId={
+                                  artifact?.messageId === msg.id
+                                    ? artifact.part.id
+                                    : null
+                                }
+                                onOpenFence={(part) =>
+                                  setArtifact({ messageId: msg.id, part })
+                                }
+                              />
+                            ) : null}
+                            {msg.streaming && !msg.content ? (
+                              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                Thinking
+                                <span className="typing-dots">
+                                  <span>.</span>
+                                  <span>.</span>
+                                  <span>.</span>
+                                </span>
+                              </span>
+                            ) : (
+                              <MarkdownMessage
+                                content={msg.content}
+                                streaming={Boolean(msg.streaming)}
+                                className={
+                                  msg.role === "user"
+                                    ? "markdown-body--on-primary"
+                                    : ""
+                                }
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                      <div ref={messagesEndRef} />
+                    </div>
+                  )}
+                </ChatUiActionsProvider>
+              </div>
+
+              {activeChat && (
+                <div className="border-t border-border/70 px-4 py-3 sm:px-6">
+                  <div className="w-full">
+                    <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      {developerChrome ? (
+                        <button
+                          type="button"
+                          className="rounded-md border border-border/80 px-2 py-1 hover:bg-muted disabled:opacity-50"
+                          onClick={() => setShowContextPreview((v) => !v)}
+                          disabled={
+                            !lastRequest || lastRequest.chatId !== activeChat
+                          }
+                        >
+                          {showContextPreview
+                            ? "Hide context"
+                            : "Show context"}
+                        </button>
+                      ) : null}
+                      {canRegenerate && (
+                        <button
+                          type="button"
+                          className="rounded-md border border-border/80 px-2 py-1 hover:bg-muted"
+                          onClick={regenerateLastReply}
+                        >
+                          Regenerate
+                        </button>
+                      )}
+                    </div>
+                    {developerChrome &&
+                      (contextMeta?.retrievedCount > 0 ||
+                        contextMeta?.usedCompressedSummary ||
+                        contextMeta?.compressionRan) && (
+                      <div className="mb-2 text-xs text-muted-foreground">
+                        {contextMeta?.retrievedCount > 0 && (
+                          <>
+                            Used {contextMeta.retrievedCount}{" "}
+                            {contextMeta.retrievedCount === 1
+                              ? "memory"
+                              : "memories"}
+                            {contextMeta.fromOtherChats > 0
+                              ? ` (${contextMeta.fromOtherChats} from other chats)`
+                              : ""}
+                            .{" "}
+                          </>
+                        )}
+                        {contextMeta?.compressionRan
+                          ? "Compressed older context for this chat."
+                          : contextMeta?.usedCompressedSummary
+                            ? "Using compressed chat memory."
+                            : null}
                       </div>
-                    ))}
+                    )}
+                    {developerChrome &&
+                      showContextPreview &&
+                      lastRequest &&
+                      lastRequest.chatId === activeChat && (
+                        <div className="mb-3 max-h-48 overflow-auto rounded-xl border border-border/80 bg-muted/40 p-2 text-xs">
+                          <div className="mb-2 flex flex-wrap gap-3 text-muted-foreground">
+                            <span>
+                              ~
+                              {lastRequest.contextMeta?.estimatedPromptTokens ??
+                                "—"}
+                              {lastRequest.contextMeta?.packBudgetTokens
+                                ? `/${lastRequest.contextMeta.packBudgetTokens}`
+                                : ""}{" "}
+                              prompt tok
+                            </span>
+                            <span>
+                              {lastRequest.contextMeta?.messageCount ??
+                                lastRequest.messages.length}{" "}
+                              msgs
+                            </span>
+                            <span>
+                              omitted{" "}
+                              {lastRequest.contextMeta?.omittedCount ?? 0}
+                            </span>
+                            <span>
+                              summary{" "}
+                              {lastRequest.contextMeta?.usedSummary
+                                ? "yes"
+                                : "no"}
+                            </span>
+                            <span>
+                              compressed{" "}
+                              {lastRequest.contextMeta
+                                ?.usedCompressedSummary ||
+                              contextMeta?.compressionRan
+                                ? "yes"
+                                : "no"}
+                            </span>
+                          </div>
+                          <div className="space-y-2">
+                            {lastRequest.messages.map((message, index) => (
+                              <div
+                                key={`${message.role}-${index}`}
+                                className="rounded-lg border border-border/80 bg-card p-2"
+                              >
+                                <div className="mb-1 font-medium capitalize text-muted-foreground">
+                                  {message.role}
+                                </div>
+                                <pre className="whitespace-pre-wrap break-words font-sans text-[11px] leading-snug">
+                                  {message.content}
+                                </pre>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    <Composer
+                      userInput={userInput}
+                      setUserInput={setUserInput}
+                      isSending={isSending}
+                      onSubmit={handleSubmit}
+                      onStop={stopGeneration}
+                      autoFocus
+                    />
                   </div>
                 </div>
               )}
-            <form onSubmit={handleSubmit} className="flex gap-2 mt-2">
-              <Input
-                type="text"
-                value={userInput}
-                onChange={(e) => setUserInput(e.target.value)}
-                placeholder={
-                  isSending ? "Streaming… (Stop to cancel)" : "Type your message..."
-                }
-                className="flex-grow"
-                disabled={isSending}
-                autoFocus
-              />
-              {isSending ? (
-                <Button type="button" variant="secondary" onClick={stopGeneration}>
-                  Stop
-                </Button>
-              ) : (
-                <Button type="submit" disabled={!userInput.trim()}>
-                  Send
-                </Button>
-              )}
-            </form>
-          </>
-        )}
-      </main>
-      <ArtifactPanel
-        artifact={artifact?.part || null}
-        onClose={() => setArtifact(null)}
-      />
+            </>
+          )}
+        </main>
+        <ArtifactPanel
+          artifact={artifact?.part || null}
+          onClose={() => setArtifact(null)}
+        />
       </div>
     </div>
   );

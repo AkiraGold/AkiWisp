@@ -23,6 +23,7 @@ import SvgPreview from "./markdown/SvgPreview";
 import TimelinePreview from "./markdown/TimelinePreview";
 import TreePreview from "./markdown/TreePreview";
 import UiPreview from "./markdown/UiPreview";
+import { useDevChrome } from "./devChrome";
 
 const MATH_FENCE_LANGS = new Set(["math", "latex", "tex", "katex"]);
 const MERMAID_LANGS = new Set(["mermaid"]);
@@ -138,6 +139,28 @@ function MathBlock({ source }) {
       console.error("Failed to copy math:", copyError);
     }
   };
+
+  const { enabled: developerChrome } = useDevChrome();
+
+  if (!developerChrome) {
+    return (
+      <div className="math-block math-block--bare">
+        {error ? (
+          <>
+            <pre>
+              <code>{source}</code>
+            </pre>
+            <div className="math-block__error">{error}</div>
+          </>
+        ) : (
+          <div
+            className="math-block__preview"
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="math-block">
@@ -316,6 +339,16 @@ function CodeBlock({ className, children, deferInteractive = false, ...props }) 
 }
 
 function DeferredFence({ language }) {
+  const { enabled: developerChrome } = useDevChrome();
+  if (!developerChrome) {
+    return (
+      <div className="rich-fence rich-fence--bare">
+        <div className="rich-fence__preview">
+          <div className="rich-fence__loading">Preparing…</div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="code-block rich-fence">
       <div className="code-block__header">

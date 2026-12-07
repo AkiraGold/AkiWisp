@@ -24,6 +24,9 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-shell: var(--shell);
+  --color-shell-ink: var(--shell-ink);
+  --color-mark: var(--mark);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
@@ -36,6 +39,8 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+  --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -47,38 +52,44 @@
 }
 
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  /* Cartographer desk — cool fog shell, deep teal rail, surveyor orange mark */
+  --radius: 0.75rem;
+  --shell: #9aafb8;
+  --shell-ink: #1a3530;
+  --mark: #e4572e;
+  --background: #f4f6f8;
+  --foreground: #1a2a30;
+  --card: #fbfcfd;
+  --card-foreground: #1a2a30;
+  --popover: #fbfcfd;
+  --popover-foreground: #1a2a30;
+  --primary: #e4572e;
+  --primary-foreground: #fff8f5;
+  --secondary: #e4ebef;
+  --secondary-foreground: #1a3530;
+  --muted: #e8eef1;
+  --muted-foreground: #5a6d75;
+  --accent: #d7e4e0;
+  --accent-foreground: #1a3530;
+  --destructive: oklch(0.55 0.2 25);
+  --border: #cfd9de;
+  --input: #cfd9de;
+  --ring: #e4572e;
+  --chart-1: #e4572e;
+  --chart-2: #2a6b5e;
+  --chart-3: #3d5a6c;
+  --chart-4: #c4a35a;
+  --chart-5: #6b7c85;
+  --sidebar: #1a3530;
+  --sidebar-foreground: #dce8e4;
+  --sidebar-primary: #e4572e;
+  --sidebar-primary-foreground: #fff8f5;
+  --sidebar-accent: #243f39;
+  --sidebar-accent-foreground: #f0f6f4;
+  --sidebar-border: #2d4a43;
+  --sidebar-ring: #e4572e;
+  --font-display: "Fraunces", ui-serif, Georgia, serif;
+  --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
 }
 
 .dark {
@@ -120,7 +131,36 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    margin: 0;
+    min-height: 100vh;
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    background-color: var(--shell);
+    background-image:
+      linear-gradient(color-mix(in oklab, var(--shell-ink) 6%, transparent) 1px, transparent 1px),
+      linear-gradient(90deg, color-mix(in oklab, var(--shell-ink) 6%, transparent) 1px, transparent 1px);
+    background-size: 28px 28px;
+    background-position: -1px -1px;
+  }
+  .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+@keyframes wisp-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wisp-enter {
+    animation: wisp-in 0.45s ease-out both;
   }
 }
 
@@ -448,6 +488,20 @@
   padding: 0.75rem;
   overflow: auto;
   background: color-mix(in oklab, var(--background) 88%, transparent);
+}
+
+.markdown-body .rich-fence--bare > .rich-fence__preview {
+  padding: 0;
+  background: transparent;
+}
+
+.markdown-body .math-block--bare {
+  border: none;
+  background: transparent;
+}
+
+.markdown-body .math-block--bare .math-block__preview {
+  padding: 0.35rem 0;
 }
 
 .markdown-body .rich-fence__error {

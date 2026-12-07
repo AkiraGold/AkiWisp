@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useDevChrome } from "../devChrome";
 
 export default function FenceFrame({
   language,
@@ -7,6 +8,7 @@ export default function FenceFrame({
   defaultMode = "preview",
   error = null,
 }) {
+  const { enabled: developerChrome } = useDevChrome();
   const [mode, setMode] = useState(defaultMode);
   const [copied, setCopied] = useState(false);
   const showSource = mode === "source" || Boolean(error);
@@ -21,6 +23,23 @@ export default function FenceFrame({
     }
   };
 
+  if (!developerChrome) {
+    return (
+      <div className="rich-fence rich-fence--bare">
+        {error ? (
+          <>
+            <pre>
+              <code>{source}</code>
+            </pre>
+            <div className="rich-fence__error">{error}</div>
+          </>
+        ) : (
+          <div className="rich-fence__preview">{children}</div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="code-block rich-fence">
       <div className="code-block__header">
@@ -29,7 +48,9 @@ export default function FenceFrame({
           <button
             type="button"
             className="code-block__copy"
-            onClick={() => setMode((m) => (m === "preview" ? "source" : "preview"))}
+            onClick={() =>
+              setMode((m) => (m === "preview" ? "source" : "preview"))
+            }
             disabled={Boolean(error)}
           >
             {showSource ? "Preview" : "Source"}

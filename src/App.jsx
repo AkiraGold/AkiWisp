@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Chat from "./Chat";
 import UsageMeter from "./UsageMeter";
+import { DevChromeProvider } from "./devChrome";
 import { getStoredUsageSnapshot } from "./chatService";
 
 function App() {
@@ -25,13 +26,17 @@ function App() {
   }, []);
 
   return (
-    <div className="min-h-screen">
-      <header className="min-h-14 px-4 py-2 flex items-center justify-between gap-3 border-b">
-        <h1 className="shrink-0 text-xl font-semibold">AkiWisp</h1>
-        <UsageMeter usage={usage} />
-      </header>
-      <Chat onUsageChange={handleUsageChange} onModelChange={handleModelChange} />
-    </div>
+    <DevChromeProvider>
+      <div className="box-border flex h-svh flex-col p-3 sm:p-4">
+        <div className="flex min-h-0 w-full min-w-0 flex-1 overflow-hidden rounded-[1.25rem] border border-shell-ink/15 bg-card shadow-[0_18px_50px_-28px_rgba(26,53,48,0.55)]">
+          <Chat
+            onUsageChange={handleUsageChange}
+            onModelChange={handleModelChange}
+            usageSlot={<UsageMeter usage={usage} />}
+          />
+        </div>
+      </div>
+    </DevChromeProvider>
   );
 }
 
