@@ -71,7 +71,8 @@
     "test:pack": "bun scripts/test-pack-limits.mjs",
     "test:pack-live": "bun scripts/test-pack-live.mjs",
     "test:parts": "bun scripts/test-message-parts.mjs",
-    "test:discovery": "bun scripts/test-model-discovery.mjs"
+    "test:discovery": "bun scripts/test-model-discovery.mjs",
+    "test:private-ip": "bun scripts/test-private-ip.mjs"
   },
   "browserslist": {
     "production": [

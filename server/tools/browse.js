@@ -33,11 +33,10 @@ export async function browsePage(rawUrl) {
       userAgent:
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
       javaScriptEnabled: true,
+      serviceWorkers: "block",
+      acceptDownloads: false,
     });
-    const page = await context.newPage();
-    page.setDefaultTimeout(20_000);
-
-    await page.route("**/*", async (route) => {
+    await context.route("**/*", async (route) => {
       try {
         await assertPublicHttpUrl(route.request().url());
         await route.continue();
@@ -45,6 +44,10 @@ export async function browsePage(rawUrl) {
         await route.abort("blockedbyclient");
       }
     });
+    // WebSockets skip route(); refuse them.
+    await context.routeWebSocket(/.*/, (ws) => ws.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(20_000);
 
     const response = await page.goto(url.href, {
       waitUntil: "domcontentloaded",
