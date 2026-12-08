@@ -7,10 +7,6 @@ export const SIDEBAR_WIDTH_STORAGE_KEY = "sidebarWidth";
 export const MODEL = "openai/gpt-oss-20b";
 export const LOCAL_SIRI_MODEL_ID = "local_siri";
 
-export const FREE_TPD = 200_000;
-export const FREE_RPD = 1_000;
-export const FREE_TPM = 8_000;
-
 /** Always-on core only; skill packs assemble per turn in buildApiMessages. */
 export const DEFAULT_SYSTEM_PROMPT = CORE_PROMPT;
 

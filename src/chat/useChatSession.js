@@ -75,14 +75,7 @@ function emptyMemory() {
   };
 }
 
-export function useChatSession({ onUsageChange } = {}) {
-  const reportUsage = useCallback(
-    (usage) => {
-      if (usage && onUsageChange) onUsageChange(usage);
-    },
-    [onUsageChange]
-  );
-
+export function useChatSession() {
   const [chats, setChats] = useState([]);
   const [models, setModels] = useState([]);
   const [defaultModelId, setDefaultModelId] = useState(MODEL);
@@ -333,7 +326,6 @@ export function useChatSession({ onUsageChange } = {}) {
         messages: compressionPlan.pending,
         model: resolveModelId(chatAfterReply),
       });
-      if (compressed.usage) reportUsage(compressed.usage);
       if (!compressed.summary) return;
 
       setChats((prevChats) =>
@@ -364,7 +356,7 @@ export function useChatSession({ onUsageChange } = {}) {
           : prev
       );
     },
-    [reportUsage, resolveModelId]
+    [resolveModelId]
   );
 
   const runAssistantStream = useCallback(
@@ -448,11 +440,6 @@ export function useChatSession({ onUsageChange } = {}) {
               : [await streamPromise, titleResult];
           const completion = settled[0];
           if (fenceAttempt === 0) titleResult = settled[1];
-
-          reportUsage(completion.usage);
-          if (fenceAttempt === 0 && titleResult?.usage) {
-            reportUsage(titleResult.usage);
-          }
 
           const messageUsage = toMessageUsage(completion.usage);
           const messageParts = withMessageParts(
@@ -650,7 +637,6 @@ export function useChatSession({ onUsageChange } = {}) {
 
         if (isFirstUserMessage && titlePromise) {
           const settledTitle = titleResult || (await titlePromise);
-          if (settledTitle?.usage) reportUsage(settledTitle.usage);
           if (settledTitle?.title) {
             setChats((prevChats) =>
               prevChats.map((chat) =>
@@ -668,7 +654,7 @@ export function useChatSession({ onUsageChange } = {}) {
         setIsSending(false);
       }
     },
-    [maybeCompress, reportUsage, resolveModelId]
+    [maybeCompress, resolveModelId]
   );
 
   const sendMessage = useCallback(

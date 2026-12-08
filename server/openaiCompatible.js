@@ -11,6 +11,27 @@ export function normalizeOpenAiBaseUrl(baseUrl) {
   return `${url}/v1/chat/completions`;
 }
 
+export function isOpenRouterBaseUrl(baseUrl) {
+  try {
+    return /openrouter\.ai$/i.test(new URL(String(baseUrl || "")).hostname);
+  } catch {
+    return /openrouter\.ai/i.test(String(baseUrl || ""));
+  }
+}
+
+export function openAiCompatibleHeaders(baseUrl, apiKey) {
+  const headers = {
+    Authorization: `Bearer ${String(apiKey || "").trim()}`,
+    "Content-Type": "application/json",
+  };
+  if (isOpenRouterBaseUrl(baseUrl)) {
+    headers["HTTP-Referer"] =
+      process.env.BETTER_AUTH_URL || "http://localhost:5173";
+    headers["X-OpenRouter-Title"] = "AkiWisp";
+  }
+  return headers;
+}
+
 export function parseRetryAfterSeconds(message, headers = null) {
   const fromHeader = headers?.get?.("retry-after");
   if (fromHeader != null && Number.isFinite(Number(fromHeader))) {
@@ -58,10 +79,7 @@ async function fetchOpenAiChat(body, { baseUrl, apiKey, signal, model, stream = 
   for (let attempt = 0; attempt <= MAX_TPM_RETRIES; attempt += 1) {
     const response = await fetch(url, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
+      headers: openAiCompatibleHeaders(baseUrl, key),
       body: JSON.stringify(payload),
       signal,
     });

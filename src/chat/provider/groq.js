@@ -1,6 +1,5 @@
-import { FREE_RPD, FREE_TPD, FREE_TPM, MODEL } from "../constants";
+import { MODEL } from "../constants";
 import { apiAuthHeaders } from "../accessToken";
-import { fetchUsage } from "../api";
 import { toolPartsFromTrace, toolPartsFromToolsUsed } from "../parts";
 
 const API_URL = "/api/chat/completions";
@@ -10,28 +9,6 @@ export class RequestCanceledError extends Error {
     super(message);
     this.name = "RequestCanceledError";
     this.canceled = true;
-  }
-}
-
-export async function getStoredUsageSnapshot(modelId = null) {
-  try {
-    return await fetchUsage(modelId);
-  } catch {
-    return {
-      modelId: modelId || MODEL,
-      lastRequestTokens: 0,
-      promptTokens: 0,
-      completionTokens: 0,
-      dailyTokens: 0,
-      dailyTokenLimit: FREE_TPD,
-      dailyRequests: 0,
-      dailyRequestLimit: FREE_RPD,
-      remainingRequests: null,
-      tokensPerMinuteLimit: FREE_TPM,
-      remainingTokensPerMinute: null,
-      resetRequests: null,
-      resetTokens: null,
-    };
   }
 }
 

@@ -63,8 +63,6 @@ import {
   setStoredProviderKeys,
 } from "./secretsStore.js";
 import { executeToolCall } from "./tools/index.js";
-import { getUsageSnapshot } from "./usage.js";
-
 const app = new Hono();
 const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || "127.0.0.1";
@@ -379,12 +377,6 @@ app.get("/api/settings/bridge/download", async (c) => {
       "Content-Length": String(bytes.length),
     },
   });
-});
-
-app.get("/api/usage", async (c) => {
-  const model = c.req.query("model") || null;
-  const usage = await getUsageSnapshot(model);
-  return c.json({ usage });
 });
 
 app.get("/api/geocode", async (c) => {

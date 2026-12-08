@@ -82,9 +82,6 @@ async function syncEndpointGrants(row, rawKey, userId) {
   const models = normalizeModels(row.models).map((model) => ({
     id: ocModelId(row.id, model.id),
     label: `${row.label}: ${model.label}`,
-    rpd: null,
-    tpd: null,
-    tpm: null,
   }));
   if (!models.length) {
     await disableProviderGrants(ocProviderId(row.id), userId);

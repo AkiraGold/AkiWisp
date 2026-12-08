@@ -132,7 +132,7 @@ function Composer({
   return (
     <form
       onSubmit={onSubmit}
-      className={`flex items-end gap-2 rounded-xl border border-border/90 bg-card p-2 shadow-[0_10px_30px_-22px_rgba(26,53,48,0.45)] transition-[box-shadow,border-color] focus-within:border-mark/45 focus-within:shadow-[0_12px_34px_-20px_rgba(228,87,46,0.35)] ${
+      className={`flex items-center gap-2 rounded-xl border border-border/90 bg-card p-2 shadow-[0_10px_30px_-22px_rgba(26,53,48,0.45)] transition-[box-shadow,border-color] focus-within:border-mark/45 focus-within:shadow-[0_12px_34px_-20px_rgba(228,87,46,0.35)] ${
         centered ? "w-full" : ""
       }`}
     >
@@ -148,11 +148,20 @@ function Composer({
         autoFocus={autoFocus}
       />
       {isSending ? (
-        <Button type="button" variant="secondary" onClick={onStop}>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={onStop}
+          className="h-11 min-w-20"
+        >
           Stop
         </Button>
       ) : (
-        <Button type="submit" disabled={!userInput.trim()} className="min-w-20">
+        <Button
+          type="submit"
+          disabled={!userInput.trim()}
+          className="h-11 min-w-20"
+        >
           Send
         </Button>
       )}
@@ -176,47 +185,159 @@ function groupModelsForPicker(models) {
   return groups;
 }
 
+function modelMatches(model, terms) {
+  if (!terms.length) return true;
+  const hay = `${model.label || ""} ${model.id} ${model.group || ""} ${model.provider || ""}`.toLowerCase();
+  return terms.every((t) => hay.includes(t));
+}
+
+function ChatModelSelect({ models, value, onChange, disabled }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const rootRef = useRef(null);
+  const searchRef = useRef(null);
+  const active = models.find((m) => m.id === value) || models[0];
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const filtered = models.filter((m) => modelMatches(m, terms));
+  const groups = groupModelsForPicker(filtered);
+  const showSearch = models.length > 6;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDoc = (e) => {
+      if (!rootRef.current?.contains(e.target)) setOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (open && showSearch) {
+      searchRef.current?.focus();
+    }
+  }, [open, showSearch]);
+
+  return (
+    <div ref={rootRef} className="relative max-w-[16rem]">
+      <button
+        type="button"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="Chat model"
+        onClick={() => {
+          setOpen((v) => !v);
+          setQuery("");
+        }}
+        className="flex w-full max-w-[16rem] items-center gap-1.5 rounded-md border border-border/80 bg-card px-2 py-1 text-left text-xs text-foreground disabled:opacity-50"
+      >
+        <span className="min-w-0 flex-1 truncate">
+          {active?.label || "Select model"}
+        </span>
+        <svg
+          viewBox="0 0 12 12"
+          aria-hidden="true"
+          className={`size-3 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
+        >
+          <path
+            d="M3 4.5 6 7.5 9 4.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+      {open ? (
+        <div className="absolute bottom-full left-0 z-40 mb-1 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-md border border-border bg-card shadow-lg">
+          {showSearch ? (
+            <div className="border-b border-border/70 p-1.5">
+              <Input
+                ref={searchRef}
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={`Search ${models.length} models`}
+                className="h-8 text-xs"
+              />
+            </div>
+          ) : null}
+          <ul
+            role="listbox"
+            className="max-h-56 overflow-y-auto py-1 text-xs"
+          >
+            {filtered.length === 0 ? (
+              <li className="px-2.5 py-2 text-muted-foreground">No matches</li>
+            ) : (
+              groups.map((group) => (
+                <li key={group.name}>
+                  {groups.length > 1 ? (
+                    <div className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                      {group.name}
+                    </div>
+                  ) : null}
+                  <ul>
+                    {group.models.map((model) => {
+                      const selected = model.id === (value || active?.id);
+                      return (
+                        <li key={model.id}>
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            className={`flex w-full px-2.5 py-1.5 text-left hover:bg-muted ${
+                              selected ? "bg-muted/70 font-medium" : ""
+                            }`}
+                            onClick={() => {
+                              onChange(model.id);
+                              setOpen(false);
+                              setQuery("");
+                            }}
+                          >
+                            <span className="truncate">{model.label}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              ))
+            )}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function ComposerControls({
   models,
   activeModelId,
   onModelChange,
   modelDisabled,
-  usageSlot,
   developerChrome,
   onDeveloperChromeChange,
   className = "",
 }) {
-  const modelGroups = groupModelsForPicker(models);
-  const useOptGroups = modelGroups.length > 1;
-
   return (
     <div
       className={`flex flex-wrap items-center gap-x-2 gap-y-1.5 ${className}`}
     >
       {models.length > 0 ? (
-        <select
+        <ChatModelSelect
+          models={models}
           value={activeModelId || ""}
-          onChange={(e) => onModelChange(e.target.value)}
+          onChange={onModelChange}
           disabled={modelDisabled}
-          className="max-w-[16rem] rounded-md border border-border/80 bg-card px-2 py-1 text-xs text-foreground disabled:opacity-50"
-          aria-label="Chat model"
-        >
-          {useOptGroups
-            ? modelGroups.map((group) => (
-                <optgroup key={group.name} label={group.name}>
-                  {group.models.map((model) => (
-                    <option key={model.id} value={model.id}>
-                      {model.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))
-            : models.map((model) => (
-                <option key={model.id} value={model.id}>
-                  {model.label}
-                </option>
-              ))}
-        </select>
+        />
       ) : null}
       <label
         className="flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-muted-foreground/80 hover:bg-muted"
@@ -230,7 +351,6 @@ function ComposerControls({
         />
         Dev
       </label>
-      {usageSlot ? <div className="ml-auto min-w-0">{usageSlot}</div> : null}
     </div>
   );
 }
@@ -238,9 +358,6 @@ function ComposerControls({
 const ChatApp = ({
   user = null,
   onSignOut = null,
-  onUsageChange,
-  onModelChange,
-  usageSlot,
 }) => {
   const {
     chats,
@@ -273,15 +390,10 @@ const ChatApp = ({
     regenerateLastReply,
     canRegenerate,
     refreshModels,
-  } = useChatSession({ onUsageChange });
+  } = useChatSession();
 
   const { enabled: developerChrome, setEnabled: setDeveloperChrome } =
     useDevChrome();
-
-  useEffect(() => {
-    if (!activeModelId) return;
-    onModelChange?.(activeModelId);
-  }, [activeModelId, onModelChange]);
 
   const [sidebarWidth, setSidebarWidth] = useState(() => loadSidebarWidth());
   const [isResizing, setIsResizing] = useState(false);
@@ -388,7 +500,6 @@ const ChatApp = ({
       activeModelId={activeModelId}
       onModelChange={setActiveChatModel}
       modelDisabled={isSending || !activeChat}
-      usageSlot={usageSlot}
       developerChrome={developerChrome}
       onDeveloperChromeChange={setDeveloperChrome}
     />
@@ -538,6 +649,47 @@ const ChatApp = ({
             ))}
           </ul>
         </div>
+
+        <div className="flex items-center gap-1 border-t border-sidebar-border/80 px-3 py-2.5">
+          <div className="min-w-0 flex-1">
+            <p
+              className="truncate text-xs text-sidebar-foreground/80"
+              title={user?.email || undefined}
+            >
+              {user?.name || user?.email || "Signed in"}
+            </p>
+            {onSignOut ? (
+              <button
+                type="button"
+                className="text-[11px] text-sidebar-foreground/55 hover:text-sidebar-foreground hover:underline"
+                onClick={() => onSignOut()}
+              >
+                Sign out
+              </button>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="flex size-8 shrink-0 items-center justify-center rounded-md text-sidebar-foreground/70 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground"
+            onClick={() => {
+              setKeysOpen(true);
+              setDrawerOpen(false);
+            }}
+            aria-label="Settings"
+            title="Settings"
+          >
+            <svg viewBox="0 0 20 20" className="size-4" aria-hidden="true">
+              <path
+                d="M8.4 2.5h3.2l.5 2 1.6.9 2-.6 1.6 2.8-1.5 1.4v1.9l1.5 1.4-1.6 2.8-2-.6-1.6.9-.5 2H8.4l-.5-2-1.6-.9-2 .6-1.6-2.8 1.5-1.4V9l-1.5-1.4 1.6-2.8 2 .6 1.6-.9z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.3"
+                strokeLinejoin="round"
+              />
+              <circle cx="10" cy="10" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+            </svg>
+          </button>
+        </div>
       </aside>
 
       <div
@@ -571,7 +723,7 @@ const ChatApp = ({
         }`}
       />
 
-      <div className="flex min-w-0 flex-1 bg-background">
+      <div className="relative flex min-w-0 flex-1 bg-background">
         <main className="flex min-w-0 flex-1 flex-col">
           <header className="flex items-center gap-3 border-b border-border/70 px-3 py-3 sm:px-5">
             <button
@@ -602,32 +754,6 @@ const ChatApp = ({
                   : "Select or start a chat to begin"}
               </p>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {user?.email ? (
-                <span
-                  className="hidden max-w-[10rem] truncate text-[11px] text-muted-foreground sm:inline"
-                  title={user.email}
-                >
-                  {user.email}
-                </span>
-              ) : null}
-              <button
-                type="button"
-                className="rounded-md border border-border/80 px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                onClick={() => setKeysOpen(true)}
-              >
-                Keys
-              </button>
-              {onSignOut ? (
-                <button
-                  type="button"
-                  className="rounded-md border border-border/80 px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                  onClick={() => onSignOut()}
-                >
-                  Sign out
-                </button>
-              ) : null}
-            </div>
           </header>
 
           {ready && models.length === 0 ? (
@@ -638,7 +764,7 @@ const ChatApp = ({
                 className="font-semibold text-mark underline-offset-2 hover:underline"
                 onClick={() => setKeysOpen(true)}
               >
-                Keys
+                Settings
               </button>
               {" "}
               (OpenAI-compatible, Anthropic, or Apple bridge).
@@ -978,20 +1104,18 @@ const ChatApp = ({
           artifact={artifact?.part || null}
           onClose={() => setArtifact(null)}
         />
+        <KeysSettings
+          open={keysOpen}
+          onClose={() => setKeysOpen(false)}
+          onSaved={async () => {
+            try {
+              await refreshModels();
+            } catch (error) {
+              console.error("Failed to refresh models after key save:", error);
+            }
+          }}
+        />
       </div>
-
-      <KeysSettings
-        open={keysOpen}
-        onClose={() => setKeysOpen(false)}
-        onSaved={async () => {
-          try {
-            await refreshModels();
-            if (activeModelId) onModelChange?.(activeModelId);
-          } catch (error) {
-            console.error("Failed to refresh models after key save:", error);
-          }
-        }}
-      />
     </div>
   );
 };

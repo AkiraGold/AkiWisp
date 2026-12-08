@@ -19,6 +19,7 @@ import {
 import { authClient } from "./chat/authClient";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import ModelPicker from "./ModelPicker";
 
 const OPENAI_PRESETS = [
   {
@@ -137,6 +138,27 @@ export default function KeysSettings({ open, onClose, onSaved }) {
       cancelled = true;
     };
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (screen === "openai" || screen === "anthropic" || screen === "bridge") {
+        setScreen("pick");
+        return;
+      }
+      if (screen !== "list") {
+        setManageTarget(null);
+        setDiscovered([]);
+        setSelectedModels([]);
+        setScreen("list");
+        return;
+      }
+      onClose?.();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose, screen]);
 
   if (!open) return null;
 
@@ -289,12 +311,6 @@ export default function KeysSettings({ open, onClose, onSaved }) {
     }
   };
 
-  const toggleModel = (id) => {
-    setSelectedModels((prev) =>
-      prev.includes(id) ? prev.filter((row) => row !== id) : [...prev, id]
-    );
-  };
-
   const openManageModels = async (target) => {
     setBusy(true);
     setError(null);
@@ -437,7 +453,7 @@ export default function KeysSettings({ open, onClose, onSaved }) {
 
   const title =
     screen === "list"
-      ? "Connections"
+      ? "Settings"
       : screen === "pick"
         ? "Add provider"
         : screen === "manage"
@@ -450,24 +466,17 @@ export default function KeysSettings({ open, onClose, onSaved }) {
 
   const subtitle =
     screen === "list"
-      ? "Keys are encrypted for your account."
+      ? "Connections, passkeys, and network access. Provider keys are encrypted for your account."
       : screen === "manage"
         ? "Enable the models you want in the chat picker."
         : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-shell-ink/40 p-3 sm:items-center">
-      <button
-        type="button"
-        className="absolute inset-0 cursor-default"
-        aria-label="Close settings"
-        onClick={onClose}
-      />
+    <div className="absolute inset-0 z-20 overflow-y-auto bg-background">
       <div
-        role="dialog"
-        aria-modal="true"
+        role="region"
         aria-labelledby="keys-settings-title"
-        className="relative z-10 max-h-[min(92svh,40rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-border/80 bg-card p-4 shadow-xl sm:p-5"
+        className="mx-auto w-full max-w-2xl px-4 py-6 sm:px-8 sm:py-10"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -505,7 +514,7 @@ export default function KeysSettings({ open, onClose, onSaved }) {
             className="rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted"
             onClick={onClose}
           >
-            Close
+            Back to chat
           </button>
         </div>
 
@@ -941,71 +950,12 @@ export default function KeysSettings({ open, onClose, onSaved }) {
               </Button>
 
               {discovered.length ? (
-                <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-border/70 p-2">
-                  <div className="mb-1 flex flex-wrap gap-2 text-[11px]">
-                    <button
-                      type="button"
-                      className="text-mark hover:underline"
-                      onClick={() =>
-                        setSelectedModels(
-                          discovered
-                            .filter((row) => row.chat !== false)
-                            .map((row) => row.id)
-                        )
-                      }
-                    >
-                      Chat only
-                    </button>
-                    <button
-                      type="button"
-                      className="text-mark hover:underline"
-                      onClick={() =>
-                        setSelectedModels(discovered.map((row) => row.id))
-                      }
-                    >
-                      All
-                    </button>
-                    <button
-                      type="button"
-                      className="text-muted-foreground hover:underline"
-                      onClick={() => setSelectedModels([])}
-                    >
-                      None
-                    </button>
-                    <span className="text-muted-foreground">
-                      {selectedModels.length}/{discovered.length}
-                    </span>
-                  </div>
-                  {discovered.map((row) => (
-                    <label
-                      key={row.id}
-                      className="flex cursor-pointer items-start gap-2 text-xs"
-                    >
-                      <input
-                        type="checkbox"
-                        className="mt-0.5"
-                        checked={selectedModels.includes(row.id)}
-                        onChange={() => toggleModel(row.id)}
-                        disabled={busy}
-                      />
-                      <span className="min-w-0">
-                        <span className="block truncate font-medium text-foreground">
-                          {row.label}
-                          {row.chat === false ? (
-                            <span className="ml-1 font-normal text-muted-foreground">
-                              · non-chat?
-                            </span>
-                          ) : null}
-                        </span>
-                        {row.label !== row.id ? (
-                          <span className="block truncate text-muted-foreground">
-                            {row.id}
-                          </span>
-                        ) : null}
-                      </span>
-                    </label>
-                  ))}
-                </div>
+                <ModelPicker
+                  models={discovered}
+                  selected={selectedModels}
+                  onChange={setSelectedModels}
+                  disabled={busy}
+                />
               ) : null}
 
               <Button
@@ -1047,59 +997,12 @@ export default function KeysSettings({ open, onClose, onSaved }) {
                 {busy ? "Loading…" : "Load models"}
               </Button>
               {discovered.length ? (
-                <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-border/70 p-2">
-                  <div className="mb-1 flex flex-wrap gap-2 text-[11px]">
-                    <button
-                      type="button"
-                      className="text-mark hover:underline"
-                      onClick={() =>
-                        setSelectedModels(
-                          discovered
-                            .filter((row) => row.chat !== false)
-                            .map((row) => row.id)
-                        )
-                      }
-                    >
-                      Chat only
-                    </button>
-                    <button
-                      type="button"
-                      className="text-mark hover:underline"
-                      onClick={() =>
-                        setSelectedModels(discovered.map((row) => row.id))
-                      }
-                    >
-                      All
-                    </button>
-                    <button
-                      type="button"
-                      className="text-muted-foreground hover:underline"
-                      onClick={() => setSelectedModels([])}
-                    >
-                      None
-                    </button>
-                    <span className="text-muted-foreground">
-                      {selectedModels.length}/{discovered.length}
-                    </span>
-                  </div>
-                  {discovered.map((row) => (
-                    <label
-                      key={row.id}
-                      className="flex cursor-pointer items-start gap-2 text-xs"
-                    >
-                      <input
-                        type="checkbox"
-                        className="mt-0.5"
-                        checked={selectedModels.includes(row.id)}
-                        onChange={() => toggleModel(row.id)}
-                        disabled={busy}
-                      />
-                      <span className="min-w-0 truncate font-medium text-foreground">
-                        {row.label}
-                      </span>
-                    </label>
-                  ))}
-                </div>
+                <ModelPicker
+                  models={discovered}
+                  selected={selectedModels}
+                  onChange={setSelectedModels}
+                  disabled={busy}
+                />
               ) : null}
               <Button
                 type="button"
@@ -1115,71 +1018,12 @@ export default function KeysSettings({ open, onClose, onSaved }) {
           {screen === "manage" ? (
             <div className="space-y-3">
               {discovered.length ? (
-                <div className="max-h-56 space-y-1 overflow-y-auto rounded-md border border-border/70 p-2">
-                  <div className="mb-1 flex flex-wrap gap-2 text-[11px]">
-                    <button
-                      type="button"
-                      className="text-mark hover:underline"
-                      onClick={() =>
-                        setSelectedModels(
-                          discovered
-                            .filter((row) => row.chat !== false)
-                            .map((row) => row.id)
-                        )
-                      }
-                    >
-                      Chat only
-                    </button>
-                    <button
-                      type="button"
-                      className="text-mark hover:underline"
-                      onClick={() =>
-                        setSelectedModels(discovered.map((row) => row.id))
-                      }
-                    >
-                      All
-                    </button>
-                    <button
-                      type="button"
-                      className="text-muted-foreground hover:underline"
-                      onClick={() => setSelectedModels([])}
-                    >
-                      None
-                    </button>
-                    <span className="text-muted-foreground">
-                      {selectedModels.length}/{discovered.length}
-                    </span>
-                  </div>
-                  {discovered.map((row) => (
-                    <label
-                      key={row.id}
-                      className="flex cursor-pointer items-start gap-2 text-xs"
-                    >
-                      <input
-                        type="checkbox"
-                        className="mt-0.5"
-                        checked={selectedModels.includes(row.id)}
-                        onChange={() => toggleModel(row.id)}
-                        disabled={busy}
-                      />
-                      <span className="min-w-0">
-                        <span className="block truncate font-medium text-foreground">
-                          {row.label}
-                          {row.chat === false ? (
-                            <span className="ml-1 font-normal text-muted-foreground">
-                              · non-chat?
-                            </span>
-                          ) : null}
-                        </span>
-                        {row.label !== row.id ? (
-                          <span className="block truncate text-muted-foreground">
-                            {row.id}
-                          </span>
-                        ) : null}
-                      </span>
-                    </label>
-                  ))}
-                </div>
+                <ModelPicker
+                  models={discovered}
+                  selected={selectedModels}
+                  onChange={setSelectedModels}
+                  disabled={busy}
+                />
               ) : (
                 <p className="text-sm text-muted-foreground">
                   {busy ? "Loading models…" : "No models loaded."}

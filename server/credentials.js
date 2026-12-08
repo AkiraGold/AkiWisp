@@ -46,7 +46,7 @@ export async function resolveAnthropicKey(userId = currentUserId()) {
 export async function requireGroqKey(userId = currentUserId()) {
   const key = await resolveGroqKey(userId);
   if (!key) {
-    throw new Error("Missing Groq API key. Add it in Settings → Keys.");
+    throw new Error("Missing Groq API key. Add it in Connections.");
   }
   return key;
 }
@@ -54,7 +54,7 @@ export async function requireGroqKey(userId = currentUserId()) {
 export async function requireAnthropicKey(userId = currentUserId()) {
   const key = await resolveAnthropicKey(userId);
   if (!key) {
-    throw new Error("Missing Anthropic API key. Add it in Settings → Keys.");
+    throw new Error("Missing Anthropic API key. Add it in Connections.");
   }
   return key;
 }
@@ -137,19 +137,11 @@ export async function ensureProviderCredentialAndGrants({
         credentialId,
         scope: "per_model",
         label: model.label,
-        rpd: model.rpd,
-        tpd: model.tpd,
-        tpm: model.tpm,
       });
     } else {
       await db
         .update(quotaBuckets)
-        .set({
-          label: model.label,
-          rpd: model.rpd,
-          tpd: model.tpd,
-          tpm: model.tpm,
-        })
+        .set({ label: model.label })
         .where(eq(quotaBuckets.id, bucketId));
     }
 
@@ -261,9 +253,6 @@ function grantModelsForIds(ids, discovered, catalogGet) {
       label: row?.label || id,
       default: false,
       tools: true,
-      rpd: null,
-      tpd: null,
-      tpm: null,
     };
   });
 }
@@ -501,9 +490,6 @@ export async function listEnabledModels(userId = currentUserId()) {
       bucketId: modelGrants.bucketId,
       provider: credentials.provider,
       credentialLabel: credentials.label,
-      rpd: quotaBuckets.rpd,
-      tpd: quotaBuckets.tpd,
-      tpm: quotaBuckets.tpm,
       label: quotaBuckets.label,
     })
     .from(modelGrants)
@@ -541,9 +527,6 @@ export async function listEnabledModels(userId = currentUserId()) {
         tools: meta?.tools !== false,
         bucketId: row.bucketId,
         limits: {
-          rpd: row.rpd,
-          tpd: row.tpd,
-          tpm: row.tpm,
           packTokens: meta?.packTokens ?? null,
           packMessages: meta?.packMessages ?? null,
         },
@@ -573,9 +556,6 @@ export async function resolveModelGrant(
       enabled: modelGrants.enabled,
       bucketId: modelGrants.bucketId,
       provider: credentials.provider,
-      rpd: quotaBuckets.rpd,
-      tpd: quotaBuckets.tpd,
-      tpm: quotaBuckets.tpm,
       label: quotaBuckets.label,
     })
     .from(modelGrants)

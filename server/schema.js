@@ -79,9 +79,6 @@ export const quotaBuckets = pgTable("quota_buckets", {
     .references(() => credentials.id, { onDelete: "cascade" }),
   scope: text("scope").notNull(),
   label: text("label").notNull(),
-  rpd: integer("rpd"),
-  tpd: integer("tpd"),
-  tpm: integer("tpm"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),

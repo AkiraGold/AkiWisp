@@ -113,11 +113,9 @@ function buildUsageSnapshot(row, bucket, headers = null, extras = {}) {
     dailyTokens: Number(row.tokens) || 0,
     dailyPromptTokens: Number(row.promptTokens) || 0,
     dailyCompletionTokens: Number(row.completionTokens) || 0,
-    dailyTokenLimit: Number(bucket?.tpd) > 0 ? Number(bucket.tpd) : 200_000,
     dailyRequests: Number(row.requests) || 0,
-    dailyRequestLimit: Number(bucket?.rpd) > 0 ? Number(bucket.rpd) : 1_000,
     remainingRequests: rateLimit.remainingRequests,
-    tokensPerMinuteLimit: rateLimit.limitTokensPerMinute ?? bucket?.tpm ?? 8_000,
+    tokensPerMinuteLimit: rateLimit.limitTokensPerMinute,
     remainingTokensPerMinute: rateLimit.remainingTokensPerMinute,
     resetRequests: rateLimit.resetRequests,
     resetTokens: rateLimit.resetTokens,
@@ -143,12 +141,7 @@ export async function getUsageSnapshot(modelId = null, headers = null) {
       .from(quotaBuckets)
       .where(eq(quotaBuckets.id, grant.bucketId))
       .limit(1);
-    const bucket = bucketRows[0] || {
-      id: grant.bucketId,
-      rpd: grant.rpd,
-      tpd: grant.tpd,
-      tpm: grant.tpm,
-    };
+    const bucket = bucketRows[0] || { id: grant.bucketId };
     const day = utcDayKey();
     const row = await loadOrResetBucketDay(grant.bucketId, day);
     const monthMicros = await monthCostMicros(grant.bucketId, day);
@@ -166,7 +159,7 @@ export async function getUsageSnapshot(modelId = null, headers = null) {
         costMicros: 0,
         requests: 0,
       },
-      { tpd: 200_000, rpd: 1_000, tpm: 8_000 },
+      null,
       headers,
       { modelId: modelId || getDefaultGroqModelId(), monthCostMicros: 0 }
     );
@@ -208,12 +201,7 @@ export async function recordApiUsage({
       and(eq(usageDaily.bucketId, grant.bucketId), eq(usageDaily.day, day))
     );
 
-  const bucket = {
-    id: grant.bucketId,
-    rpd: grant.rpd,
-    tpd: grant.tpd,
-    tpm: grant.tpm,
-  };
+  const bucket = { id: grant.bucketId };
   const monthMicros = await monthCostMicros(grant.bucketId, day);
   return buildUsageSnapshot(next, bucket, headers, {
     modelId: grant.modelId,

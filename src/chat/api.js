@@ -55,13 +55,6 @@ export function fetchHealth() {
   return api("/api/health");
 }
 
-export function fetchUsage(modelId = null) {
-  const query = modelId
-    ? `?model=${encodeURIComponent(modelId)}`
-    : "";
-  return api(`/api/usage${query}`).then((data) => data.usage || null);
-}
-
 export function fetchModels() {
   return api("/api/models").then((data) => ({
     models: data.models || [],

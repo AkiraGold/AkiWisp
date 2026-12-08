@@ -6,7 +6,11 @@ import {
   GROQ_MODELS,
   getGroqModel,
 } from "./models/groqCatalog.js";
-import { normalizeOpenAiBaseUrl } from "./openaiCompatible.js";
+import {
+  isOpenRouterBaseUrl,
+  normalizeOpenAiBaseUrl,
+  openAiCompatibleHeaders,
+} from "./openaiCompatible.js";
 
 const cache = new Map();
 const CACHE_MS = 60_000;
@@ -454,9 +458,16 @@ export async function discoverOpenAiCompatibleModels({
   const cached = cacheGet(memo);
   if (cached) return cached;
 
-  const headers = { "Content-Type": "application/json" };
-  if (key && key !== "ollama-local") {
-    headers.Authorization = `Bearer ${key}`;
+  const headers =
+    key && key !== "ollama-local"
+      ? openAiCompatibleHeaders(baseUrl, key)
+      : { "Content-Type": "application/json" };
+  if (isOpenRouterBaseUrl(baseUrl) && (!key || key === "ollama-local")) {
+    Object.assign(headers, {
+      "HTTP-Referer":
+        process.env.BETTER_AUTH_URL || "http://localhost:5173",
+      "X-OpenRouter-Title": "AkiWisp",
+    });
   }
 
   const response = await fetch(url, { method: "GET", headers });
@@ -493,7 +504,7 @@ export async function discoverAnthropicModels(apiKey) {
       method: "GET",
       headers: {
         "x-api-key": key,
-        "anthropic-version": "2023-06-01",
+        "anthropic-version": "2026-10-21",
       },
     }
   );
@@ -520,9 +531,6 @@ export function grantModelsFromDiscovery(discovered, { catalogGet, fallback }) {
       label: row.label || row.id,
       default: false,
       tools: true,
-      rpd: null,
-      tpd: null,
-      tpm: null,
     };
   });
 }

@@ -144,7 +144,7 @@ export const auth = betterAuth({
           if (existing?.user) {
             throw APIError.from("BAD_REQUEST", {
               message:
-                "That email already has an account. Sign in with passkey or email, then add a passkey in Keys.",
+                "That email already has an account. Sign in with passkey or email, then add a passkey in Connections.",
               code: "USER_EXISTS",
             });
           }
