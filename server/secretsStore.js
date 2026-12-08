@@ -6,7 +6,6 @@ import { and, eq } from "drizzle-orm";
 import { currentUserId } from "./authContext.js";
 import { db } from "./db.js";
 import { providerSecrets } from "./schema.js";
-import { LOCAL_USER_ID } from "./user.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LEGACY_KEYS_PATH = path.join(__dirname, "data", "provider-keys.json");
@@ -106,64 +105,23 @@ async function readLegacyFileKeys() {
 }
 
 /**
- * One-time: copy plaintext file keys into encrypted DB rows for `local`,
- * then rename the file so it is no longer the live source.
+ * Accounts wipe retired the synthetic `local` user. Leftover plaintext key
+ * files are renamed away — re-add keys in Settings after sign-in.
  */
 export async function migrateLegacyProviderKeysFile() {
   if (migratePromise) return migratePromise;
   migratePromise = (async () => {
     const legacy = await readLegacyFileKeys();
-    if (!legacy || (!legacy.groq && !legacy.anthropic)) {
-      if (legacy) {
-        try {
-          await rename(LEGACY_KEYS_PATH, LEGACY_MIGRATED_PATH);
-        } catch {
-          /* already gone / rename race */
-        }
-      }
-      return { migrated: false };
-    }
-
-    const existing = await db
-      .select({ provider: providerSecrets.provider })
-      .from(providerSecrets)
-      .where(eq(providerSecrets.userId, LOCAL_USER_ID));
-
-    if (existing.length) {
-      try {
-        await rename(LEGACY_KEYS_PATH, LEGACY_MIGRATED_PATH);
-      } catch {
-        /* already gone / rename race */
-      }
-      return { migrated: false, reason: "db_already_has_secrets" };
-    }
-
-    loadMasterKey();
-
-    for (const provider of PROVIDERS) {
-      const raw = legacy[provider];
-      if (!raw) continue;
-      const { ciphertext, nonce } = encryptSecret(raw);
-      await db.insert(providerSecrets).values({
-        userId: LOCAL_USER_ID,
-        provider,
-        ciphertext,
-        nonce,
-        hint: hintFor(raw),
-        updatedAt: new Date(),
-      });
-    }
-
+    if (!legacy) return { migrated: false };
     try {
       await rename(LEGACY_KEYS_PATH, LEGACY_MIGRATED_PATH);
-    } catch (error) {
-      console.error("Failed to rename legacy provider-keys.json:", error);
+      console.log(
+        "Retired legacy provider-keys.json (accounts mode; add keys after sign-in)."
+      );
+    } catch {
+      /* already gone / rename race */
     }
-
-    console.log(
-      "Migrated provider keys from file into encrypted provider_secrets."
-    );
-    return { migrated: true };
+    return { migrated: false, reason: "accounts_no_local_import" };
   })().catch((error) => {
     migratePromise = null;
     throw error;

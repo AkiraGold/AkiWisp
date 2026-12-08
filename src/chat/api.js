@@ -3,6 +3,7 @@ import { apiAuthHeaders } from "./accessToken";
 async function api(path, { method = "GET", body } = {}) {
   const response = await fetch(path, {
     method,
+    credentials: "include",
     headers: {
       ...apiAuthHeaders(),
       ...(body ? { "Content-Type": "application/json" } : {}),

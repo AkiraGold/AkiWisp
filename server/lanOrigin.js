@@ -56,4 +56,48 @@ export function isAllowedWebOrigin(origin) {
   }
 }
 
+// WebAuthn rejects IP rpIDs — rewrite loopback to `localhost`.
+export function preferLocalhostOrigin(origin) {
+  if (!origin) return origin;
+  try {
+    const o = new URL(origin);
+    if (o.hostname === "127.0.0.1" || o.hostname === "[::1]" || o.hostname === "::1") {
+      o.hostname = "localhost";
+    }
+    return o.origin;
+  } catch {
+    return origin;
+  }
+}
+
+export function alignAuthUrlToOrigin(url, origin) {
+  const alignedOrigin = preferLocalhostOrigin(origin);
+  if (!url || !alignedOrigin || !isAllowedWebOrigin(alignedOrigin)) return url;
+  try {
+    const next = new URL(url);
+    const o = new URL(alignedOrigin);
+    next.protocol = o.protocol;
+    next.host = o.host;
+    for (const key of [
+      "callbackURL",
+      "newUserCallbackURL",
+      "errorCallbackURL",
+    ]) {
+      const raw = next.searchParams.get(key);
+      if (!raw) continue;
+      try {
+        const cb = new URL(raw, alignedOrigin);
+        cb.protocol = o.protocol;
+        cb.host = o.host;
+        next.searchParams.set(key, cb.toString());
+      } catch {
+        /* leave param */
+      }
+    }
+    return next.toString();
+  } catch {
+    return url;
+  }
+}
+
 export { DEV_ORIGINS };

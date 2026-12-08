@@ -1,20 +1,24 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { LOCAL_USER_ID } from "./user.js";
 
 const storage = new AsyncLocalStorage();
 
-/**
- * Resolve the caller’s user id for this request.
- * Today: always local. Later: session / JWT claim.
- */
-export function getRequestUserId(_c) {
-  return LOCAL_USER_ID;
+export function getRequestUserId(c) {
+  const fromContext = c?.get?.("userId");
+  if (fromContext) return fromContext;
+  return currentUserId();
 }
 
 export function runWithUserId(userId, fn) {
-  return storage.run({ userId: userId || LOCAL_USER_ID }, fn);
+  if (!userId) {
+    throw new Error("runWithUserId requires a user id");
+  }
+  return storage.run({ userId }, fn);
 }
 
 export function currentUserId() {
-  return storage.getStore()?.userId || LOCAL_USER_ID;
+  const userId = storage.getStore()?.userId;
+  if (!userId) {
+    throw new Error("No authenticated user in request context");
+  }
+  return userId;
 }

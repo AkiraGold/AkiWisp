@@ -12,7 +12,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDevChrome } from "./devChrome";
 import KeysSettings from "./KeysSettings";
-import { fetchProviderKeys } from "./chat/api";
 
 const STARTERS = [
   {
@@ -207,7 +206,13 @@ function ComposerControls({
   );
 }
 
-const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
+const ChatApp = ({
+  user = null,
+  onSignOut = null,
+  onUsageChange,
+  onModelChange,
+  usageSlot,
+}) => {
   const {
     chats,
     models,
@@ -254,7 +259,6 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isNarrow, setIsNarrow] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
-  const [keysStatus, setKeysStatus] = useState(null);
   const [artifact, setArtifact] = useState(null);
   const messagesEndRef = useRef(null);
   const renameInputRef = useRef(null);
@@ -266,18 +270,6 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
     mq.addEventListener("change", sync);
     return () => mq.removeEventListener("change", sync);
   }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetchProviderKeys()
-      .then((keys) => {
-        if (!cancelled) setKeysStatus(keys);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [ready]);
 
   useEffect(() => {
     setArtifact(null);
@@ -581,25 +573,45 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
                   : "Select or start a chat to begin"}
               </p>
             </div>
-            <button
-              type="button"
-              className="shrink-0 rounded-md border border-border/80 px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-              onClick={() => setKeysOpen(true)}
-            >
-              Keys
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {user?.email ? (
+                <span
+                  className="hidden max-w-[10rem] truncate text-[11px] text-muted-foreground sm:inline"
+                  title={user.email}
+                >
+                  {user.email}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className="rounded-md border border-border/80 px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                onClick={() => setKeysOpen(true)}
+              >
+                Keys
+              </button>
+              {onSignOut ? (
+                <button
+                  type="button"
+                  className="rounded-md border border-border/80 px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                  onClick={() => onSignOut()}
+                >
+                  Sign out
+                </button>
+              ) : null}
+            </div>
           </header>
 
-          {ready && keysStatus && !keysStatus.groq?.configured ? (
+          {ready && models.length === 0 ? (
             <div className="border-b border-border/70 bg-mark/10 px-3 py-2 text-xs text-foreground sm:px-5">
-              Add a Groq API key to chat.{" "}
+              Add a Groq or Anthropic key in{" "}
               <button
                 type="button"
                 className="font-semibold text-mark underline-offset-2 hover:underline"
                 onClick={() => setKeysOpen(true)}
               >
-                Open Keys
+                Keys
               </button>
+              , or use the Apple bridge for on-device chat.
             </div>
           ) : null}
 
@@ -941,8 +953,7 @@ const ChatApp = ({ onUsageChange, onModelChange, usageSlot }) => {
       <KeysSettings
         open={keysOpen}
         onClose={() => setKeysOpen(false)}
-        onSaved={async (keys) => {
-          setKeysStatus(keys);
+        onSaved={async () => {
           try {
             await refreshModels();
             if (activeModelId) onModelChange?.(activeModelId);

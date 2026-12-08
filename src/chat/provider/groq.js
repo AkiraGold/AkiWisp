@@ -71,6 +71,7 @@ async function postChat(
 ) {
   const response = await fetch(API_URL, {
     method: "POST",
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...apiAuthHeaders(),
@@ -116,6 +117,7 @@ export async function streamChatCompletion(
   try {
     response = await fetch(API_URL, {
       method: "POST",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
         ...apiAuthHeaders(),

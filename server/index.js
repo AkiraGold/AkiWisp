@@ -1,9 +1,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import {
-  getRequestUserId,
-  runWithUserId,
-} from "./authContext.js";
+import { auth, getSessionUserId } from "./auth.js";
+import { runWithUserId } from "./authContext.js";
 import {
   countChats,
   deleteChat,
@@ -46,6 +44,12 @@ const app = new Hono();
 const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || "127.0.0.1";
 
+if (!String(process.env.BETTER_AUTH_SECRET || "").trim()) {
+  console.warn(
+    "BETTER_AUTH_SECRET is unset — set a long random secret before real use."
+  );
+}
+
 if (!isLoopbackBind(HOST) && !apiAccessToken()) {
   console.error(
     `Refusing to bind HOST=${HOST} without AKI_WISP_API_TOKEN. Use 127.0.0.1 or set a bearer token.`
@@ -60,6 +64,7 @@ app.use(
       if (!origin) return true;
       return isAllowedWebOrigin(origin) ? origin : null;
     },
+    credentials: true,
     allowHeaders: [
       "Content-Type",
       "Authorization",
@@ -73,22 +78,34 @@ app.use(
 app.use("/api/*", async (c, next) => {
   if (c.req.method === "OPTIONS") return next();
   const path = c.req.path;
+  const isAuth = path === "/api/auth" || path.startsWith("/api/auth/");
+  const isHealth = path === "/api/health";
   const isBridgeTools = path === "/api/bridge/tools";
+
   const blocked = assertLocalApiRequest(c, {
-    requireJson: ["POST", "PUT", "PATCH"].includes(c.req.method),
+    requireJson:
+      !isAuth && ["POST", "PUT", "PATCH"].includes(c.req.method),
     skipApiToken: isBridgeTools,
   });
   if (blocked) return blocked;
 
-  const userId = getRequestUserId(c);
+  if (isAuth || isHealth || isBridgeTools) {
+    return next();
+  }
+
+  const userId = await getSessionUserId(c.req.raw.headers);
+  if (!userId) {
+    return c.json({ error: { message: "Sign in required" } }, 401);
+  }
   c.set("userId", userId);
   return runWithUserId(userId, () => next());
 });
 
+app.on(["POST", "GET"], "/api/auth/*", (c) => auth.handler(c.req.raw));
+
 app.get("/api/health", (c) =>
   c.json({
     ok: true,
-    userId: c.get("userId"),
     now: getCurrentDateTime(),
   })
 );

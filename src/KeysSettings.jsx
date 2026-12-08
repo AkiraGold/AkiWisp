@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from "react";
 import {
   getApiAccessToken,
+  needsNetworkAccessCode,
   setApiAccessToken,
 } from "./chat/accessToken";
 import { fetchProviderKeys, putProviderKeys } from "./chat/api";
+import { authClient } from "./chat/authClient";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -12,8 +14,24 @@ function sourceLabel(source) {
   return "not set";
 }
 
+function passkeyLabel(passkey, index) {
+  const named = String(passkey?.name || "").trim();
+  if (named) return named;
+  return `Passkey ${index + 1}`;
+}
+
+async function loadPasskeys() {
+  const { data, error } = await authClient.passkey.listUserPasskeys();
+  if (error) throw new Error(error.message || "Could not load passkeys");
+  return Array.isArray(data) ? data : [];
+}
+
 export default function KeysSettings({ open, onClose, onSaved }) {
+  const showAccessCode = needsNetworkAccessCode();
   const [status, setStatus] = useState(null);
+  const [passkeys, setPasskeys] = useState([]);
+  const [passkeysLoaded, setPasskeysLoaded] = useState(false);
+  const [justRegistered, setJustRegistered] = useState(false);
   const [groq, setGroq] = useState("");
   const [anthropic, setAnthropic] = useState("");
   const [accessCode, setAccessCode] = useState("");
@@ -26,12 +44,17 @@ export default function KeysSettings({ open, onClose, onSaved }) {
     let cancelled = false;
     setError(null);
     setOk(null);
+    setJustRegistered(false);
     setGroq("");
     setAnthropic("");
-    setAccessCode(getApiAccessToken());
-    fetchProviderKeys()
-      .then((keys) => {
-        if (!cancelled) setStatus(keys);
+    setPasskeysLoaded(false);
+    if (needsNetworkAccessCode()) setAccessCode(getApiAccessToken());
+    Promise.all([fetchProviderKeys(), loadPasskeys()])
+      .then(([keys, keysList]) => {
+        if (cancelled) return;
+        setStatus(keys);
+        setPasskeys(keysList);
+        setPasskeysLoaded(true);
       })
       .catch((err) => {
         if (!cancelled) setError(err.message || String(err));
@@ -42,6 +65,8 @@ export default function KeysSettings({ open, onClose, onSaved }) {
   }, [open]);
 
   if (!open) return null;
+
+  const hasPasskey = passkeysLoaded && passkeys.length > 0;
 
   const saveAccessCode = () => {
     setApiAccessToken(accessCode);
@@ -55,13 +80,63 @@ export default function KeysSettings({ open, onClose, onSaved }) {
       .catch((err) => setError(err.message || String(err)));
   };
 
+  const registerPasskey = async () => {
+    setBusy(true);
+    setError(null);
+    setOk(null);
+    setJustRegistered(false);
+    try {
+      if (!window.PublicKeyCredential) {
+        throw new Error("This browser doesn’t support passkeys.");
+      }
+      const { error: passError } = await authClient.passkey.addPasskey({
+        name: "AkiWisp",
+      });
+      if (passError) throw new Error(passError.message || "Passkey failed");
+      const keysList = await loadPasskeys();
+      setPasskeys(keysList);
+      setPasskeysLoaded(true);
+      setJustRegistered(true);
+    } catch (err) {
+      const raw = err?.message || String(err);
+      if (/rpId|relying party|invalid domain|secure context|NotAllowedError/i.test(raw)) {
+        setError(
+          "Passkey failed. Use http://localhost:5173 (not 127.0.0.1 — browsers reject IP domains for WebAuthn), allow the prompt, and try again."
+        );
+      } else {
+        setError(raw);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removePasskey = async (id) => {
+    setBusy(true);
+    setError(null);
+    setOk(null);
+    setJustRegistered(false);
+    try {
+      const { error: delError } = await authClient.passkey.deletePasskey({ id });
+      if (delError) throw new Error(delError.message || "Could not remove passkey");
+      setPasskeys(await loadPasskeys());
+    } catch (err) {
+      setError(err.message || String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const save = async (event) => {
     event.preventDefault();
     setBusy(true);
     setError(null);
     setOk(null);
     try {
-      if (accessCode.trim() !== getApiAccessToken()) {
+      if (
+        showAccessCode &&
+        accessCode.trim() !== getApiAccessToken()
+      ) {
         setApiAccessToken(accessCode);
       }
       const patch = {};
@@ -141,31 +216,109 @@ export default function KeysSettings({ open, onClose, onSaved }) {
         </div>
 
         <form onSubmit={save} className="mt-4 space-y-4">
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-foreground">
-              Network access code
-            </span>
-            <Input
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="AKI_WISP_API_TOKEN from the host .env"
-              value={accessCode}
-              onChange={(e) => setAccessCode(e.target.value)}
-              disabled={busy}
-            />
-            <span className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-              <span>Required on LAN. Stored in this tab only.</span>
-              <button
-                type="button"
-                className="text-mark hover:underline"
+          {showAccessCode ? (
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-foreground">
+                Network access code
+              </span>
+              <Input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="AKI_WISP_API_TOKEN from the host .env"
+                value={accessCode}
+                onChange={(e) => setAccessCode(e.target.value)}
                 disabled={busy}
-                onClick={saveAccessCode}
-              >
-                Save code
-              </button>
-            </span>
-          </label>
+              />
+              <span className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span>Required on LAN. Stored in this tab only.</span>
+                <button
+                  type="button"
+                  className="text-mark hover:underline"
+                  disabled={busy}
+                  onClick={saveAccessCode}
+                >
+                  Save code
+                </button>
+              </span>
+            </label>
+          ) : null}
+
+          <div
+            className={
+              justRegistered
+                ? "rounded-lg border border-mark/40 bg-mark/10 px-3 py-3"
+                : "rounded-lg border border-border/70 px-3 py-2"
+            }
+            aria-live="polite"
+          >
+            {justRegistered ? (
+              <>
+                <p className="text-sm font-semibold text-foreground">
+                  Passkey registered
+                </p>
+                <p className="mt-1 text-xs text-foreground/80">
+                  You’re set. Next time use{" "}
+                  <span className="font-medium">Continue with passkey</span> on
+                  the login screen.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-xs font-medium text-foreground">Passkey</p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  {hasPasskey
+                    ? "Registered for this account. Add another device if you need it."
+                    : (
+                      <>
+                        Set one up for faster sign-in (use{" "}
+                        <span className="font-medium text-foreground">
+                          localhost
+                        </span>
+                        ).
+                      </>
+                    )}
+                </p>
+              </>
+            )}
+
+            {hasPasskey ? (
+              <ul className="mt-2 space-y-1.5">
+                {passkeys.map((passkey, index) => (
+                  <li
+                    key={passkey.id}
+                    className="flex items-center justify-between gap-2 text-xs text-foreground"
+                  >
+                    <span className="min-w-0 truncate">
+                      {passkeyLabel(passkey, index)}
+                    </span>
+                    <button
+                      type="button"
+                      className="shrink-0 text-destructive hover:underline"
+                      disabled={busy}
+                      onClick={() => removePasskey(passkey.id)}
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            <Button
+              type="button"
+              variant={hasPasskey ? "ghost" : "secondary"}
+              className={hasPasskey ? "mt-2 h-8 px-2 text-xs" : "mt-2"}
+              disabled={busy}
+              onClick={registerPasskey}
+            >
+              {busy
+                ? "Waiting for device…"
+                : hasPasskey
+                  ? "Add another passkey"
+                  : "Add passkey"}
+            </Button>
+          </div>
 
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-foreground">Groq</span>
