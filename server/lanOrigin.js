@@ -44,9 +44,28 @@ export function isPrivateLanHostname(hostname) {
   return false;
 }
 
+function configuredPublicOrigins() {
+  const origins = new Set();
+  const candidates = [
+    process.env.BETTER_AUTH_URL,
+    ...String(process.env.BETTER_AUTH_TRUSTED_ORIGINS || "").split(","),
+  ];
+  for (const raw of candidates) {
+    const value = String(raw || "").trim();
+    if (!value) continue;
+    try {
+      origins.add(new URL(value).origin);
+    } catch {
+      /* ignore bad env */
+    }
+  }
+  return origins;
+}
+
 export function isAllowedWebOrigin(origin) {
   if (!origin) return true;
   if (DEV_ORIGINS.has(origin)) return true;
+  if (configuredPublicOrigins().has(origin)) return true;
   try {
     const { protocol, hostname } = new URL(origin);
     if (protocol !== "http:" && protocol !== "https:") return false;
