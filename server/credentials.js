@@ -3,13 +3,11 @@ import { and, eq, sql } from "drizzle-orm";
 import { currentUserId } from "./authContext.js";
 import { db } from "./db.js";
 import {
-  ANTHROPIC_MODELS,
   ANTHROPIC_PROVIDER,
   getAnthropicModel,
 } from "./models/anthropicCatalog.js";
 import { getBridgeEndpoint } from "./bridge/discover.js";
 import {
-  GROQ_MODELS,
   GROQ_PROVIDER,
   getDefaultGroqModelId,
   getGroqModel,
@@ -26,6 +24,11 @@ import {
   quotaBuckets,
   usageDaily,
 } from "./schema.js";
+import {
+  comparePickerModels,
+  humanizeModelLabel,
+  providerGroupLabel,
+} from "./modelDiscovery.js";
 import { resolveProviderKey } from "./secretsStore.js";
 
 function safeUserSegment(userId) {
@@ -85,7 +88,7 @@ function grantIdForModel(userId, fingerprint, modelId) {
   return `grant-${safeUserSegment(userId)}-${fingerprint}-${safe}`;
 }
 
-async function ensureProviderCredentialAndGrants({
+export async function ensureProviderCredentialAndGrants({
   userId,
   provider,
   label,
@@ -225,30 +228,227 @@ export async function disableProviderGrants(
   }
 }
 
+async function enabledModelIdsForProvider(provider, userId) {
+  const rows = await db
+    .select({ modelId: modelGrants.modelId })
+    .from(modelGrants)
+    .innerJoin(credentials, eq(modelGrants.credentialId, credentials.id))
+    .where(
+      and(
+        eq(credentials.userId, userId),
+        eq(credentials.provider, provider),
+        eq(modelGrants.enabled, true)
+      )
+    );
+  return rows.map((row) => row.modelId);
+}
+
+function grantModelsForIds(ids, discovered, catalogGet) {
+  const byId = new Map(
+    (Array.isArray(discovered) ? discovered : []).map((row) => [row.id, row])
+  );
+  return ids.map((id) => {
+    const known = catalogGet?.(id);
+    const row = byId.get(id);
+    if (known) {
+      return {
+        ...known,
+        label: row?.label || known.label || id,
+      };
+    }
+    return {
+      id,
+      label: row?.label || id,
+      default: false,
+      tools: true,
+      rpd: null,
+      tpd: null,
+      tpm: null,
+    };
+  });
+}
+
+async function resolveGrantModelIds({ modelIds, provider, userId }) {
+  if (Array.isArray(modelIds) && modelIds.length) {
+    return [...new Set(modelIds.map((id) => String(id).trim()).filter(Boolean))];
+  }
+  // Background refresh keeps the current enabled set.
+  return enabledModelIdsForProvider(provider, userId);
+}
+
 export async function ensureGroqCredentialAndGrants(
-  userId = currentUserId()
+  userId = currentUserId(),
+  { modelIds = null } = {}
 ) {
   const rawKey = await requireGroqKey(userId);
+  let discovered = [];
+  try {
+    const { discoverOpenAiCompatibleModels } = await import(
+      "./modelDiscovery.js"
+    );
+    discovered = await discoverOpenAiCompatibleModels({
+      baseUrl: "https://api.groq.com/openai/v1",
+      apiKey: rawKey,
+      cacheKey: `groq:${userId}`,
+    });
+  } catch (error) {
+    console.warn("Groq live model list failed; using catalog:", error?.message);
+  }
+  const ids = await resolveGrantModelIds({
+    modelIds,
+    provider: GROQ_PROVIDER,
+    userId,
+  });
+  const models = ids.length
+    ? grantModelsForIds(ids, discovered, getGroqModel)
+    : [];
   return ensureProviderCredentialAndGrants({
     userId,
     provider: GROQ_PROVIDER,
     label: "Groq",
     rawKey,
-    models: GROQ_MODELS,
+    models,
   });
 }
 
 export async function ensureAnthropicCredentialAndGrants(
-  userId = currentUserId()
+  userId = currentUserId(),
+  { modelIds = null } = {}
 ) {
   const rawKey = await requireAnthropicKey(userId);
+  let discovered = [];
+  try {
+    const { discoverAnthropicModels } = await import("./modelDiscovery.js");
+    discovered = await discoverAnthropicModels(rawKey);
+  } catch (error) {
+    console.warn(
+      "Anthropic live model list failed; using catalog:",
+      error?.message
+    );
+  }
+  const ids = await resolveGrantModelIds({
+    modelIds,
+    provider: ANTHROPIC_PROVIDER,
+    userId,
+  });
+  const models = ids.length
+    ? grantModelsForIds(ids, discovered, getAnthropicModel)
+    : [];
   return ensureProviderCredentialAndGrants({
     userId,
     provider: ANTHROPIC_PROVIDER,
     label: "Anthropic",
     rawKey,
-    models: ANTHROPIC_MODELS,
+    models,
   });
+}
+
+export async function listProviderModelOptions(
+  target,
+  userId = currentUserId()
+) {
+  const kind = String(target?.kind || "").trim();
+  if (kind === "groq") {
+    const rawKey = await requireGroqKey(userId);
+    const { discoverOpenAiCompatibleModels } = await import(
+      "./modelDiscovery.js"
+    );
+    const discovered = await discoverOpenAiCompatibleModels({
+      baseUrl: "https://api.groq.com/openai/v1",
+      apiKey: rawKey,
+      cacheKey: `groq:${userId}`,
+    });
+    const enabled = new Set(
+      await enabledModelIdsForProvider(GROQ_PROVIDER, userId)
+    );
+    return {
+      kind: "groq",
+      label: "Groq",
+      models: mergeEnabledOptions(discovered, enabled),
+    };
+  }
+  if (kind === "anthropic") {
+    const rawKey = await requireAnthropicKey(userId);
+    const { discoverAnthropicModels } = await import("./modelDiscovery.js");
+    const discovered = await discoverAnthropicModels(rawKey);
+    const enabled = new Set(
+      await enabledModelIdsForProvider(ANTHROPIC_PROVIDER, userId)
+    );
+    return {
+      kind: "anthropic",
+      label: "Anthropic",
+      models: mergeEnabledOptions(discovered, enabled),
+    };
+  }
+  if (kind === "endpoint") {
+    const endpointId = String(target?.id || "").trim();
+    const { resolveOpenAiEndpointAuth } = await import("./openaiEndpoints.js");
+    const auth = await resolveOpenAiEndpointAuth(endpointId, userId);
+    if (!auth) {
+      throw Object.assign(new Error("Endpoint not found"), { status: 404 });
+    }
+    const { discoverOpenAiCompatibleModels } = await import(
+      "./modelDiscovery.js"
+    );
+    const discovered = await discoverOpenAiCompatibleModels({
+      baseUrl: auth.baseUrl,
+      apiKey: auth.apiKey,
+      cacheKey: `oc:${endpointId}`,
+    });
+    const enabled = new Set((auth.models || []).map((row) => row.id));
+    return {
+      kind: "endpoint",
+      id: endpointId,
+      label: auth.label,
+      models: mergeEnabledOptions(discovered, enabled),
+    };
+  }
+  throw Object.assign(new Error("Unknown provider"), { status: 400 });
+}
+
+function mergeEnabledOptions(discovered, enabledIds) {
+  const enabled = enabledIds instanceof Set ? enabledIds : new Set(enabledIds);
+  const rows = (Array.isArray(discovered) ? discovered : []).map((row) => ({
+    id: row.id,
+    label: row.label || row.id,
+    chat: row.chat !== false,
+    enabled: enabled.has(row.id),
+  }));
+  const seen = new Set(rows.map((row) => row.id));
+  for (const id of enabled) {
+    if (seen.has(id)) continue;
+    rows.push({ id, label: id, chat: true, enabled: true });
+  }
+  return rows;
+}
+
+export async function setProviderEnabledModels(
+  target,
+  modelIds,
+  userId = currentUserId()
+) {
+  const ids = Array.isArray(modelIds)
+    ? [...new Set(modelIds.map((id) => String(id || "").trim()).filter(Boolean))]
+    : [];
+  if (!ids.length) {
+    throw Object.assign(new Error("Select at least one model"), { status: 400 });
+  }
+  const kind = String(target?.kind || "").trim();
+  if (kind === "groq") {
+    await ensureGroqCredentialAndGrants(userId, { modelIds: ids });
+    return listProviderModelOptions({ kind: "groq" }, userId);
+  }
+  if (kind === "anthropic") {
+    await ensureAnthropicCredentialAndGrants(userId, { modelIds: ids });
+    return listProviderModelOptions({ kind: "anthropic" }, userId);
+  }
+  if (kind === "endpoint") {
+    const endpointId = String(target?.id || "").trim();
+    const { updateOpenAiEndpoint } = await import("./openaiEndpoints.js");
+    await updateOpenAiEndpoint(endpointId, { models: ids }, userId);
+    return listProviderModelOptions({ kind: "endpoint", id: endpointId }, userId);
+  }
+  throw Object.assign(new Error("Unknown provider"), { status: 400 });
 }
 
 export async function ensureSiriCredentialAndGrants(
@@ -274,6 +474,10 @@ async function ensureAllProviderGrants(userId = currentUserId()) {
   } else {
     await disableProviderGrants(ANTHROPIC_PROVIDER, userId);
   }
+  const { ensureAllOpenAiEndpointGrants } = await import(
+    "./openaiEndpoints.js"
+  );
+  await ensureAllOpenAiEndpointGrants(userId);
   await ensureSiriCredentialAndGrants(userId);
 }
 
@@ -296,6 +500,7 @@ export async function listEnabledModels(userId = currentUserId()) {
       enabled: modelGrants.enabled,
       bucketId: modelGrants.bucketId,
       provider: credentials.provider,
+      credentialLabel: credentials.label,
       rpd: quotaBuckets.rpd,
       tpd: quotaBuckets.tpd,
       tpm: quotaBuckets.tpm,
@@ -315,9 +520,22 @@ export async function listEnabledModels(userId = currentUserId()) {
     )
     .map((row) => {
       const meta = catalogMeta(row.modelId);
+      const stored = String(row.label || "");
+      const group = providerGroupLabel(row.provider, row.credentialLabel);
+      let label;
+      if (row.modelId.startsWith("oc:") && stored.includes(": ")) {
+        const modelPart = stored.slice(stored.indexOf(": ") + 2);
+        label = humanizeModelLabel(row.modelId, modelPart);
+      } else {
+        label = humanizeModelLabel(
+          row.modelId,
+          meta?.label || stored || row.modelId
+        );
+      }
       return {
         id: row.modelId,
-        label: row.label || meta?.label || row.modelId,
+        label,
+        group,
         provider: row.provider,
         default: row.modelId === defaultId,
         tools: meta?.tools !== false,
@@ -339,10 +557,7 @@ export async function listEnabledModels(userId = currentUserId()) {
           : {}),
       };
     })
-    .sort(
-      (a, b) =>
-        Number(b.default) - Number(a.default) || a.label.localeCompare(b.label)
-    );
+    .sort(comparePickerModels);
 }
 
 export async function resolveModelGrant(

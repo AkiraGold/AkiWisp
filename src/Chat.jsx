@@ -160,6 +160,22 @@ function Composer({
   );
 }
 
+function groupModelsForPicker(models) {
+  const groups = [];
+  const indexByName = new Map();
+  for (const model of models) {
+    const name = model.group || model.provider || "Models";
+    let entry = indexByName.get(name);
+    if (!entry) {
+      entry = { name, models: [] };
+      indexByName.set(name, entry);
+      groups.push(entry);
+    }
+    entry.models.push(model);
+  }
+  return groups;
+}
+
 function ComposerControls({
   models,
   activeModelId,
@@ -170,6 +186,9 @@ function ComposerControls({
   onDeveloperChromeChange,
   className = "",
 }) {
+  const modelGroups = groupModelsForPicker(models);
+  const useOptGroups = modelGroups.length > 1;
+
   return (
     <div
       className={`flex flex-wrap items-center gap-x-2 gap-y-1.5 ${className}`}
@@ -179,14 +198,24 @@ function ComposerControls({
           value={activeModelId || ""}
           onChange={(e) => onModelChange(e.target.value)}
           disabled={modelDisabled}
-          className="max-w-[11rem] rounded-md border border-border/80 bg-card px-2 py-1 text-xs text-foreground disabled:opacity-50"
+          className="max-w-[16rem] rounded-md border border-border/80 bg-card px-2 py-1 text-xs text-foreground disabled:opacity-50"
           aria-label="Chat model"
         >
-          {models.map((model) => (
-            <option key={model.id} value={model.id}>
-              {model.label}
-            </option>
-          ))}
+          {useOptGroups
+            ? modelGroups.map((group) => (
+                <optgroup key={group.name} label={group.name}>
+                  {group.models.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {model.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))
+            : models.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.label}
+                </option>
+              ))}
         </select>
       ) : null}
       <label
@@ -603,7 +632,7 @@ const ChatApp = ({
 
           {ready && models.length === 0 ? (
             <div className="border-b border-border/70 bg-mark/10 px-3 py-2 text-xs text-foreground sm:px-5">
-              Add a Groq or Anthropic key in{" "}
+              Add a provider in{" "}
               <button
                 type="button"
                 className="font-semibold text-mark underline-offset-2 hover:underline"
@@ -611,7 +640,8 @@ const ChatApp = ({
               >
                 Keys
               </button>
-              , or use the Apple bridge for on-device chat.
+              {" "}
+              (OpenAI-compatible, Anthropic, or Apple bridge).
             </div>
           ) : null}
 

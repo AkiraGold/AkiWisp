@@ -72,6 +72,8 @@ export function modelSupportsTools(modelId) {
   if (anthropic) return anthropic.tools !== false;
   const siri = getSiriModel(modelId);
   if (siri) return siri.tools !== false;
+  // OpenAI-compatible BYO models: assume tools unless proven otherwise.
+  if (String(modelId || "").startsWith("oc:")) return true;
   return false;
 }
 

@@ -42,6 +42,23 @@ export const providerSecrets = pgTable(
   (table) => [primaryKey({ columns: [table.userId, table.provider] })]
 );
 
+/** User-defined OpenAI-compatible chat endpoints (base URL + key + models). */
+export const openaiEndpoints = pgTable("openai_endpoints", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  label: text("label").notNull(),
+  baseUrl: text("base_url").notNull(),
+  models: jsonb("models").notNull().default([]),
+  ciphertext: text("ciphertext").notNull(),
+  nonce: text("nonce").notNull(),
+  hint: text("hint"),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
 export const credentials = pgTable("credentials", {
   id: text("id").primaryKey(),
   userId: text("user_id")

@@ -19,6 +19,16 @@ import {
   groqChatCompletionStream,
   headerMap,
 } from "./groq.js";
+import {
+  openAiChatCompletion,
+  openAiChatCompletionStream,
+} from "./openaiCompatible.js";
+import {
+  isOcProvider,
+  ocEndpointIdFromProvider,
+  parseOcModelId,
+  resolveOpenAiEndpointAuth,
+} from "./openaiEndpoints.js";
 import { ANTHROPIC_PROVIDER } from "./models/anthropicCatalog.js";
 import { GROQ_PROVIDER, modelSupportsTools } from "./models/groqCatalog.js";
 import { LOCAL_SIRI_PROVIDER } from "./models/siriCatalog.js";
@@ -119,7 +129,7 @@ function withTurnCost(appUsage, turnCostUsd) {
 
 async function runGroqToolRounds(
   messages,
-  { signal, enableTools, modelId, onProgress }
+  { signal, enableTools, modelId, upstreamModelId, onProgress, complete }
 ) {
   let working = [...messages];
   let lastUsage = null;
@@ -127,6 +137,8 @@ async function runGroqToolRounds(
   let appUsage = null;
   let turnCostUsd = 0;
   const trace = [];
+  const runCompletion = complete || groqChatCompletion;
+  const requestModel = upstreamModelId || modelId;
 
   if (!enableTools) {
     return {
@@ -142,14 +154,14 @@ async function runGroqToolRounds(
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     onProgress?.({ type: "status", status: "tools", round: round + 1 });
-    const { data, headers } = await groqChatCompletion(
+    const { data, headers } = await runCompletion(
       {
         messages: working,
         tools: TOOL_DEFINITIONS,
         tool_choice: "auto",
         temperature: 0.2,
       },
-      { signal, model: modelId }
+      { signal, model: requestModel }
     );
 
     lastUsage = data.usage || lastUsage;
@@ -531,7 +543,8 @@ export async function handleChatCompletions(c) {
   if (
     grant.provider !== GROQ_PROVIDER &&
     grant.provider !== ANTHROPIC_PROVIDER &&
-    grant.provider !== LOCAL_SIRI_PROVIDER
+    grant.provider !== LOCAL_SIRI_PROVIDER &&
+    !isOcProvider(grant.provider)
   ) {
     return c.json(
       { error: { message: `Unsupported provider: ${grant.provider}` } },
@@ -542,6 +555,31 @@ export async function handleChatCompletions(c) {
   const modelId = grant.modelId;
   const isAnthropic = grant.provider === ANTHROPIC_PROVIDER;
   const isSiri = grant.provider === LOCAL_SIRI_PROVIDER;
+  const isOc = isOcProvider(grant.provider);
+  let openAiOpts = null;
+  if (isOc) {
+    const parsed = parseOcModelId(modelId);
+    const endpointId =
+      parsed?.endpointId || ocEndpointIdFromProvider(grant.provider);
+    const auth = endpointId
+      ? await resolveOpenAiEndpointAuth(endpointId)
+      : null;
+    if (!auth || !parsed?.upstreamModel) {
+      return c.json(
+        { error: { message: "OpenAI-compatible endpoint missing or invalid" } },
+        400
+      );
+    }
+    openAiOpts = {
+      baseUrl: auth.baseUrl,
+      apiKey: auth.apiKey,
+      model: parsed.upstreamModel,
+    };
+  }
+  const completeOpenAi = (reqBody, opts = {}) =>
+    openAiChatCompletion(reqBody, { ...opts, ...openAiOpts });
+  const streamOpenAi = (reqBody, opts = {}) =>
+    openAiChatCompletionStream(reqBody, { ...opts, ...openAiOpts });
   const enableTools =
     body.enable_tools !== false &&
     body.stream === true &&
@@ -599,14 +637,23 @@ export async function handleChatCompletions(c) {
         });
       }
 
-      const { data, headers } = await groqChatCompletion(
-        {
-          messages,
-          max_tokens: maxTokens,
-          temperature: body.temperature,
-        },
-        { signal, model: modelId }
-      );
+      const { data, headers } = isOc
+        ? await completeOpenAi(
+            {
+              messages,
+              max_tokens: maxTokens,
+              temperature: body.temperature,
+            },
+            { signal }
+          )
+        : await groqChatCompletion(
+            {
+              messages,
+              max_tokens: maxTokens,
+              temperature: body.temperature,
+            },
+            { signal, model: modelId }
+          );
       const appUsage = await recordFromGroqUsage(
         data.usage || {},
         headers,
@@ -615,7 +662,7 @@ export async function handleChatCompletions(c) {
       return c.json(
         {
           ...data,
-          model: data.model || getModel(modelId),
+          model: data.model || (isOc ? openAiOpts.model : getModel(modelId)),
           app_usage: appUsage,
         },
         200,
@@ -643,7 +690,9 @@ export async function handleChatCompletions(c) {
                 signal,
                 enableTools,
                 modelId,
+                upstreamModelId: isOc ? openAiOpts.model : undefined,
                 onProgress: (event) => sseWrite(controller, encoder, event),
+                complete: isOc ? completeOpenAi : undefined,
               });
 
           if (toolPass.trace.length) {
@@ -702,14 +751,23 @@ export async function handleChatCompletions(c) {
               usage: withTurnCost(appUsage, turnCostUsd),
             });
           } else {
-            const response = await groqChatCompletionStream(
-              {
-                messages: finalMessages,
-                temperature: body.temperature,
-                max_tokens: maxTokens,
-              },
-              { signal, model: modelId }
-            );
+            const response = isOc
+              ? await streamOpenAi(
+                  {
+                    messages: finalMessages,
+                    temperature: body.temperature,
+                    max_tokens: maxTokens,
+                  },
+                  { signal }
+                )
+              : await groqChatCompletionStream(
+                  {
+                    messages: finalMessages,
+                    temperature: body.temperature,
+                    max_tokens: maxTokens,
+                  },
+                  { signal, model: modelId }
+                );
 
             const usagePayload = await consumeGroqSseAndForward(
               response,

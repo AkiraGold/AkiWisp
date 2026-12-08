@@ -16,7 +16,7 @@ bun run setup          # docker up + migrate + seed
 bun run dev            # API (:8787) + Vite
 ```
 
-Open the Vite URL (usually http://localhost:5173). **Sign in** with a magic link or passkey, then add Groq / Anthropic keys in **Keys**. Keys are encrypted per account in Postgres. The Apple Siri bridge stays machine-local.
+Open the Vite URL (usually http://localhost:5173). **Sign in** with a magic link or passkey, then open **Keys** → **Add provider**. Groq is an OpenAI-compatible preset; you can also add custom `/v1` hosts, Anthropic, or the Apple on-device bridge (download/build from Keys). Keys are encrypted per account in Postgres.
 
 ### Accounts
 

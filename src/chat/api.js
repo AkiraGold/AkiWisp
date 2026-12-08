@@ -84,3 +84,72 @@ export function putProviderKeys(patch) {
     (data) => data.keys || null
   );
 }
+
+export function discoverProviderModels(body) {
+  return api("/api/settings/discover-models", {
+    method: "POST",
+    body,
+  }).then((data) => data.models || []);
+}
+
+export function fetchProviderModels({ kind, id } = {}) {
+  const params = new URLSearchParams({ kind });
+  if (id) params.set("id", id);
+  return api(`/api/settings/provider-models?${params}`);
+}
+
+export function putProviderModels({ kind, id, modelIds } = {}) {
+  return api("/api/settings/provider-models", {
+    method: "PUT",
+    body: { kind, id, modelIds },
+  });
+}
+
+export function fetchOpenAiEndpoints() {
+  return api("/api/settings/endpoints").then((data) => data.endpoints || []);
+}
+
+export function createOpenAiEndpoint(body) {
+  return api("/api/settings/endpoints", { method: "POST", body }).then(
+    (data) => data.endpoint || null
+  );
+}
+
+export function updateOpenAiEndpoint(id, body) {
+  return api(`/api/settings/endpoints/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body,
+  }).then((data) => data.endpoint || null);
+}
+
+export function deleteOpenAiEndpoint(id) {
+  return api(`/api/settings/endpoints/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function fetchBridgeStatus() {
+  return api("/api/settings/bridge").then((data) => data.bridge || null);
+}
+
+export async function downloadBridgeBinary() {
+  const response = await fetch("/api/settings/bridge/download", {
+    credentials: "include",
+    headers: { ...apiAuthHeaders() },
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(
+      data?.error?.message || `Download failed (${response.status})`
+    );
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "akiwisp-bridge";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

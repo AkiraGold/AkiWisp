@@ -1,3 +1,6 @@
+import { access, readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { auth, getSessionUserId } from "./auth.js";
@@ -10,13 +13,25 @@ import {
   replaceAllChats,
   replaceMemoryEntries,
 } from "./chatStore.js";
-import { bridgeToken } from "./bridge/discover.js";
+import {
+  bridgeToken,
+  clearBridgeCache,
+  getBridgeEndpoint,
+} from "./bridge/discover.js";
 import { handleChatCompletions } from "./completions.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const BRIDGE_BINARY = path.join(
+  __dirname,
+  "../bridge/.build/release/akiwisp-bridge"
+);
 import {
   disableProviderGrants,
   ensureAnthropicCredentialAndGrants,
   ensureGroqCredentialAndGrants,
   listEnabledModels,
+  listProviderModelOptions,
+  setProviderEnabledModels,
 } from "./credentials.js";
 import { getCurrentDateTime } from "./datetime.js";
 import { geocodePlace } from "./geocode.js";
@@ -32,6 +47,16 @@ import {
   isLoopbackBind,
   tokensMatch,
 } from "./requestGuard.js";
+import {
+  discoverAnthropicModels,
+  discoverOpenAiCompatibleModels,
+} from "./modelDiscovery.js";
+import {
+  createOpenAiEndpoint,
+  deleteOpenAiEndpoint,
+  listOpenAiEndpoints,
+  updateOpenAiEndpoint,
+} from "./openaiEndpoints.js";
 import {
   getProviderKeyStatus,
   migrateLegacyProviderKeysFile,
@@ -163,12 +188,17 @@ app.put("/api/settings/keys", async (c) => {
 
   try {
     if (Object.prototype.hasOwnProperty.call(patch, "groq")) {
-      if (keys.groq.configured) await ensureGroqCredentialAndGrants(userId);
-      else await disableProviderGrants(GROQ_PROVIDER, userId);
+      if (keys.groq.configured) {
+        await ensureGroqCredentialAndGrants(userId, {
+          modelIds: Array.isArray(body.modelIds) ? body.modelIds : null,
+        });
+      } else await disableProviderGrants(GROQ_PROVIDER, userId);
     }
     if (Object.prototype.hasOwnProperty.call(patch, "anthropic")) {
       if (keys.anthropic.configured) {
-        await ensureAnthropicCredentialAndGrants(userId);
+        await ensureAnthropicCredentialAndGrants(userId, {
+          modelIds: Array.isArray(body.modelIds) ? body.modelIds : null,
+        });
       } else {
         await disableProviderGrants(ANTHROPIC_PROVIDER, userId);
       }
@@ -177,6 +207,178 @@ app.put("/api/settings/keys", async (c) => {
     console.error("Key grant refresh failed:", error);
   }
   return c.json({ keys });
+});
+
+app.post("/api/settings/discover-models", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const kind = String(body.kind || "openai").trim();
+  try {
+    if (kind === "anthropic") {
+      const models = await discoverAnthropicModels(body.apiKey);
+      return c.json({ models });
+    }
+    const baseUrl =
+      kind === "groq"
+        ? "https://api.groq.com/openai/v1"
+        : String(body.baseUrl || "").trim();
+    const models = await discoverOpenAiCompatibleModels({
+      baseUrl,
+      apiKey: body.apiKey,
+    });
+    return c.json({ models });
+  } catch (error) {
+    return c.json(
+      { error: { message: error.message || String(error) } },
+      error.status || 502
+    );
+  }
+});
+
+app.get("/api/settings/provider-models", async (c) => {
+  const kind = String(c.req.query("kind") || "").trim();
+  const id = String(c.req.query("id") || "").trim();
+  try {
+    const result = await listProviderModelOptions(
+      { kind, id: id || undefined },
+      c.get("userId")
+    );
+    return c.json(result);
+  } catch (error) {
+    return c.json(
+      { error: { message: error.message || String(error) } },
+      error.status || 500
+    );
+  }
+});
+
+app.put("/api/settings/provider-models", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const kind = String(body.kind || "").trim();
+  const id = String(body.id || "").trim();
+  try {
+    const result = await setProviderEnabledModels(
+      { kind, id: id || undefined },
+      body.modelIds,
+      c.get("userId")
+    );
+    return c.json(result);
+  } catch (error) {
+    return c.json(
+      { error: { message: error.message || String(error) } },
+      error.status || 500
+    );
+  }
+});
+
+app.get("/api/settings/endpoints", async (c) => {
+  try {
+    const endpoints = await listOpenAiEndpoints(c.get("userId"));
+    return c.json({ endpoints });
+  } catch (error) {
+    return c.json(
+      { error: { message: error.message || String(error) } },
+      error.code === "SECRETS_KEY_MISSING" || error.code === "SECRETS_KEY_INVALID"
+        ? 503
+        : 500
+    );
+  }
+});
+
+app.post("/api/settings/endpoints", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  try {
+    const endpoint = await createOpenAiEndpoint(body, c.get("userId"));
+    return c.json({ endpoint }, 201);
+  } catch (error) {
+    return c.json(
+      { error: { message: error.message || String(error) } },
+      error.status ||
+        (error.code === "SECRETS_KEY_MISSING" ||
+        error.code === "SECRETS_KEY_INVALID"
+          ? 503
+          : 500)
+    );
+  }
+});
+
+app.put("/api/settings/endpoints/:id", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  try {
+    const endpoint = await updateOpenAiEndpoint(
+      c.req.param("id"),
+      body,
+      c.get("userId")
+    );
+    return c.json({ endpoint });
+  } catch (error) {
+    return c.json(
+      { error: { message: error.message || String(error) } },
+      error.status ||
+        (error.code === "SECRETS_KEY_MISSING" ||
+        error.code === "SECRETS_KEY_INVALID"
+          ? 503
+          : 500)
+    );
+  }
+});
+
+app.delete("/api/settings/endpoints/:id", async (c) => {
+  try {
+    await deleteOpenAiEndpoint(c.req.param("id"), c.get("userId"));
+    return c.json({ ok: true });
+  } catch (error) {
+    return c.json(
+      { error: { message: error.message || String(error) } },
+      error.status || 500
+    );
+  }
+});
+
+app.get("/api/settings/bridge", async (c) => {
+  clearBridgeCache();
+  let downloadAvailable = false;
+  try {
+    await access(BRIDGE_BINARY);
+    downloadAvailable = true;
+  } catch {
+    downloadAvailable = false;
+  }
+  const endpoint = await getBridgeEndpoint();
+  return c.json({
+    bridge: {
+      running: Boolean(endpoint),
+      source: endpoint?.source || null,
+      modelAvailable: endpoint?.modelAvailable !== false,
+      tokenConfigured: Boolean(bridgeToken()),
+      downloadAvailable,
+      runCommand: "bun run bridge",
+      buildCommand: "bun run bridge:build",
+    },
+  });
+});
+
+app.get("/api/settings/bridge/download", async (c) => {
+  try {
+    await access(BRIDGE_BINARY);
+  } catch {
+    return c.json(
+      {
+        error: {
+          message:
+            "Bridge binary not built yet. Run `bun run bridge:build` on the host, then download.",
+        },
+      },
+      404
+    );
+  }
+  const bytes = await readFile(BRIDGE_BINARY);
+  return new Response(bytes, {
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": 'attachment; filename="akiwisp-bridge"',
+      "Content-Length": String(bytes.length),
+    },
+  });
 });
 
 app.get("/api/usage", async (c) => {

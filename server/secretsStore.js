@@ -15,19 +15,19 @@ const PROVIDERS = ["groq", "anthropic"];
 
 let migratePromise = null;
 
-function normalizeKey(value) {
+export function normalizeKey(value) {
   const text = String(value ?? "").trim();
   return text || null;
 }
 
-function hintFor(raw) {
+export function hintFor(raw) {
   const key = normalizeKey(raw);
   if (!key) return null;
   if (key.length <= 8) return "••••";
   return `${key.slice(0, 4)}…${key.slice(-4)}`;
 }
 
-function loadMasterKey() {
+export function loadMasterKey() {
   const raw = String(process.env.AKI_WISP_SECRETS_KEY || "").trim();
   if (!raw) {
     const error = new Error(
@@ -57,7 +57,7 @@ function loadMasterKey() {
   return key;
 }
 
-function encryptSecret(plaintext) {
+export function encryptSecret(plaintext) {
   const key = loadMasterKey();
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
@@ -72,7 +72,7 @@ function encryptSecret(plaintext) {
   };
 }
 
-function decryptSecret(ciphertextB64, nonceB64) {
+export function decryptSecret(ciphertextB64, nonceB64) {
   const key = loadMasterKey();
   const blob = Buffer.from(String(ciphertextB64), "base64");
   const nonce = Buffer.from(String(nonceB64), "base64");
