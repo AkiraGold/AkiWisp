@@ -14,17 +14,10 @@ import {
   replaceMemoryEntries,
 } from "./chatStore.js";
 import {
-  bridgeToken,
   clearBridgeCache,
   getBridgeEndpoint,
 } from "./bridge/discover.js";
 import { handleChatCompletions } from "./completions.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const BRIDGE_BINARY = path.join(
-  __dirname,
-  "../bridge/.build/release/akiwisp-bridge"
-);
 import {
   disableProviderGrants,
   ensureAnthropicCredentialAndGrants,
@@ -45,7 +38,6 @@ import {
   apiAccessToken,
   assertLocalApiRequest,
   isLoopbackBind,
-  tokensMatch,
 } from "./requestGuard.js";
 import {
   discoverAnthropicModels,
@@ -58,18 +50,44 @@ import {
   updateOpenAiEndpoint,
 } from "./openaiEndpoints.js";
 import {
+  findUserIdForBridgeToken,
+  getBridgeToken,
   getProviderKeyStatus,
   migrateLegacyProviderKeysFile,
+  setBridgeToken,
   setStoredProviderKeys,
 } from "./secretsStore.js";
 import { executeToolCall } from "./tools/index.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const BRIDGE_DIST_DIR = path.join(__dirname, "../bridge/dist");
+const BRIDGE_ZIP = path.join(BRIDGE_DIST_DIR, "AkiWisp-Bridge.zip");
+const BRIDGE_VERSION_FILE = path.join(BRIDGE_DIST_DIR, "version.json");
+
+async function readPackagedBridge() {
+  try {
+    await access(BRIDGE_ZIP);
+  } catch {
+    return { downloadAvailable: false, packagedVersion: null };
+  }
+  let packagedVersion = null;
+  try {
+    const raw = await readFile(BRIDGE_VERSION_FILE, "utf8");
+    const meta = JSON.parse(raw);
+    packagedVersion = meta?.version ? String(meta.version) : null;
+  } catch {
+    packagedVersion = null;
+  }
+  return { downloadAvailable: true, packagedVersion };
+}
+
 const app = new Hono();
 const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || "127.0.0.1";
 
 if (!String(process.env.BETTER_AUTH_SECRET || "").trim()) {
   console.warn(
-    "BETTER_AUTH_SECRET is unset — set a long random secret before real use."
+    "BETTER_AUTH_SECRET is unset - set a long random secret before real use."
   );
 }
 
@@ -334,46 +352,85 @@ app.delete("/api/settings/endpoints/:id", async (c) => {
 
 app.get("/api/settings/bridge", async (c) => {
   clearBridgeCache();
-  let downloadAvailable = false;
-  try {
-    await access(BRIDGE_BINARY);
-    downloadAvailable = true;
-  } catch {
-    downloadAvailable = false;
-  }
-  const endpoint = await getBridgeEndpoint();
+  const userId = c.get("userId");
+  const packaged = await readPackagedBridge();
+  const pairedToken = await getBridgeToken(userId);
+  const endpoint = await getBridgeEndpoint(userId);
+  const runningVersion = endpoint?.version || null;
+  const updateAvailable = Boolean(
+    packaged.packagedVersion &&
+      runningVersion &&
+      packaged.packagedVersion !== runningVersion
+  );
   return c.json({
     bridge: {
       running: Boolean(endpoint),
       source: endpoint?.source || null,
       modelAvailable: endpoint?.modelAvailable !== false,
-      tokenConfigured: Boolean(bridgeToken()),
-      downloadAvailable,
-      runCommand: "bun run bridge",
-      buildCommand: "bun run bridge:build",
+      tokenConfigured: Boolean(pairedToken),
+      downloadAvailable: packaged.downloadAvailable,
+      packagedVersion: packaged.packagedVersion,
+      runningVersion,
+      updateAvailable,
     },
   });
 });
 
+app.put("/api/settings/bridge", async (c) => {
+  const userId = c.get("userId");
+  const body = await c.req.json().catch(() => ({}));
+  if (!Object.prototype.hasOwnProperty.call(body, "token")) {
+    return c.json({ error: { message: "Provide token (string or null)" } }, 400);
+  }
+  try {
+    const token =
+      body.token == null || body.token === ""
+        ? null
+        : String(body.token).trim();
+    await setBridgeToken(token, userId);
+    clearBridgeCache();
+    const { ensureSiriCredentialAndGrants } = await import("./credentials.js");
+    await ensureSiriCredentialAndGrants(userId);
+    const pairedToken = await getBridgeToken(userId);
+    const endpoint = await getBridgeEndpoint(userId);
+    return c.json({
+      bridge: {
+        running: Boolean(endpoint),
+        source: endpoint?.source || null,
+        modelAvailable: endpoint?.modelAvailable !== false,
+        tokenConfigured: Boolean(pairedToken),
+        runningVersion: endpoint?.version || null,
+      },
+    });
+  } catch (error) {
+    return c.json(
+      { error: { message: error.message || String(error) } },
+      error.code === "SECRETS_KEY_MISSING" || error.code === "SECRETS_KEY_INVALID"
+        ? 503
+        : 500
+    );
+  }
+});
+
 app.get("/api/settings/bridge/download", async (c) => {
   try {
-    await access(BRIDGE_BINARY);
+    await access(BRIDGE_ZIP);
   } catch {
     return c.json(
       {
         error: {
           message:
-            "Bridge binary not built yet. Run `bun run bridge:build` on the host, then download.",
+            "Bridge app not packaged yet. On the host Mac run `bun run bridge:package`, then download.",
         },
       },
       404
     );
   }
-  const bytes = await readFile(BRIDGE_BINARY);
+  const bytes = await readFile(BRIDGE_ZIP);
   return new Response(bytes, {
     headers: {
-      "Content-Type": "application/octet-stream",
-      "Content-Disposition": 'attachment; filename="akiwisp-bridge"',
+      "Content-Type": "application/zip",
+      "Content-Disposition": 'attachment; filename="AkiWisp-Bridge.zip"',
       "Content-Length": String(bytes.length),
     },
   });
@@ -490,11 +547,11 @@ function compactBridgeToolResult(name, result) {
 }
 
 app.post("/api/bridge/tools", async (c) => {
-  const expected = bridgeToken();
   const provided =
     c.req.header("x-akiwisp-bridge-token") ||
     String(c.req.header("authorization") || "").replace(/^Bearer\s+/i, "");
-  if (!expected || !tokensMatch(provided, expected)) {
+  const userId = await findUserIdForBridgeToken(provided);
+  if (!userId) {
     return c.json({ error: { message: "Unauthorized" } }, 401);
   }
 
@@ -505,14 +562,16 @@ app.post("/api/bridge/tools", async (c) => {
   }
   const args =
     body.arguments && typeof body.arguments === "object" ? body.arguments : {};
-  const result = await executeToolCall({
-    id: "bridge",
-    type: "function",
-    function: {
-      name,
-      arguments: JSON.stringify(args),
-    },
-  });
+  const result = await runWithUserId(userId, () =>
+    executeToolCall({
+      id: "bridge",
+      type: "function",
+      function: {
+        name,
+        arguments: JSON.stringify(args),
+      },
+    })
+  );
   return c.json(compactBridgeToolResult(name, result));
 });
 

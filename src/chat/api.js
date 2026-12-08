@@ -125,6 +125,13 @@ export function fetchBridgeStatus() {
   return api("/api/settings/bridge").then((data) => data.bridge || null);
 }
 
+export function putBridgeToken(token) {
+  return api("/api/settings/bridge", {
+    method: "PUT",
+    body: { token },
+  }).then((data) => data.bridge || null);
+}
+
 export async function downloadBridgeBinary() {
   const response = await fetch("/api/settings/bridge/download", {
     credentials: "include",
@@ -140,7 +147,7 @@ export async function downloadBridgeBinary() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "akiwisp-bridge";
+  a.download = "AkiWisp-Bridge.zip";
   document.body.appendChild(a);
   a.click();
   a.remove();

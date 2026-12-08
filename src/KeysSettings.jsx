@@ -13,6 +13,7 @@ import {
   fetchOpenAiEndpoints,
   fetchProviderKeys,
   fetchProviderModels,
+  putBridgeToken,
   putProviderKeys,
   putProviderModels,
 } from "./chat/api";
@@ -94,6 +95,7 @@ export default function KeysSettings({ open, onClose, onSaved }) {
   const [manageTarget, setManageTarget] = useState(null);
   const [accessCode, setAccessCode] = useState("");
   const [showNetwork, setShowNetwork] = useState(false);
+  const [bridgeTokenDraft, setBridgeTokenDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [ok, setOk] = useState(null);
@@ -443,7 +445,46 @@ export default function KeysSettings({ open, onClose, onSaved }) {
     setError(null);
     try {
       await downloadBridgeBinary();
-      setOk("Downloaded akiwisp-bridge. Make it executable, then run it.");
+      setOk(
+        "Downloaded AkiWisp-Bridge.zip. Unzip, open the app, then check the menu-bar icon for model status / Copy bridge token."
+      );
+    } catch (err) {
+      setError(err.message || String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveBridgeToken = async () => {
+    const token = bridgeTokenDraft.trim();
+    if (!token) {
+      setError("Paste the token from the menu-bar app first.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await putBridgeToken(token);
+      setBridge(next);
+      setBridgeTokenDraft("");
+      setOk("Bridge paired. On-device model will show when the app is running.");
+      onSaved?.(status);
+    } catch (err) {
+      setError(err.message || String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearBridgeToken = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await putBridgeToken(null);
+      setBridge(next);
+      setBridgeTokenDraft("");
+      setOk("Bridge unpaired.");
+      onSaved?.(status);
     } catch (err) {
       setError(err.message || String(err));
     } finally {
@@ -648,6 +689,10 @@ export default function KeysSettings({ open, onClose, onSaved }) {
                         <p className="font-medium">Apple on-device</p>
                         <p className="text-xs text-muted-foreground">
                           Connected
+                          {bridge.runningVersion
+                            ? ` · v${bridge.runningVersion}`
+                            : ""}
+                          {bridge.updateAvailable ? " · update available" : ""}
                           {bridge.modelAvailable === false
                             ? " · model unavailable"
                             : ""}
@@ -793,7 +838,7 @@ export default function KeysSettings({ open, onClose, onSaved }) {
                   className="w-full rounded-lg border border-dashed border-border/80 px-3 py-2 text-left text-xs text-muted-foreground hover:border-border hover:text-foreground"
                   onClick={() => setScreen("bridge")}
                 >
-                  Apple on-device bridge — download &amp; details
+                  Apple on-device bridge - download app
                 </button>
               ) : null}
             </>
@@ -841,7 +886,8 @@ export default function KeysSettings({ open, onClose, onSaved }) {
               >
                 <p className="text-sm font-medium">Apple on-device</p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Run Apple’s on-device model on this Mac.
+                  Menu-bar helper for Apple Intelligence on this Mac (not
+                  available on every Mac / region).
                 </p>
               </button>
             </div>
@@ -1043,20 +1089,43 @@ export default function KeysSettings({ open, onClose, onSaved }) {
           {screen === "bridge" ? (
             <div className="space-y-3 text-xs text-muted-foreground">
               <p>
-                A small helper that runs Apple’s on-device model on this Mac.
+                A menu-bar helper (sparkles icon, near battery / Wi-Fi) that runs
+                Apple Intelligence on this Mac. Local only - prompts stay on the
+                machine.
               </p>
               <p>
-                Local only — it listens on this machine and doesn’t send prompts
-                off it.
+                Needs Apple silicon, macOS 26+, and Apple Intelligence enabled
+                for your language / region. Many Macs and locales cannot use it;
+                the bridge will say the model is unavailable.
               </p>
               <p>
                 Status:{" "}
                 <span className="font-medium text-foreground">
                   {bridge?.running ? "Running" : "Not detected"}
                 </span>
+                {bridge?.runningVersion
+                  ? ` · running v${bridge.runningVersion}`
+                  : ""}
+                {bridge?.running && bridge?.modelAvailable === false
+                  ? " · model unavailable"
+                  : ""}
+                {bridge?.updateAvailable ? (
+                  <span className="font-medium text-foreground">
+                    {" "}
+                    · update available
+                  </span>
+                ) : null}
+              </p>
+              <p>
+                Packaged:{" "}
+                <span className="font-medium text-foreground">
+                  {bridge?.packagedVersion
+                    ? `v${bridge.packagedVersion}`
+                    : "not packaged on host"}
+                </span>
                 {bridge?.tokenConfigured
-                  ? " · host token set"
-                  : " · set AKI_WISP_BRIDGE_TOKEN in host .env"}
+                  ? " · paired"
+                  : " · not paired"}
               </p>
               <div className="flex flex-col gap-2">
                 <Button
@@ -1068,17 +1137,50 @@ export default function KeysSettings({ open, onClose, onSaved }) {
                   {busy
                     ? "Preparing…"
                     : bridge?.downloadAvailable
-                      ? "Download bridge"
-                      : "Build first (unavailable)"}
+                      ? bridge?.updateAvailable
+                        ? "Download update"
+                        : "Download AkiWisp Bridge"
+                      : "Package unavailable on host"}
                 </Button>
                 <p className="text-[11px]">
-                  Build: <code className="text-foreground">{bridge?.buildCommand || "bun run bridge:build"}</code>
-                  <br />
-                  Run: <code className="text-foreground">{bridge?.runCommand || "bun run bridge"}</code>
+                  Unzip and open{" "}
+                  <span className="text-foreground">AkiWisp Bridge.app</span>.
+                  It lives in the menu bar (sparkles). If macOS blocks it,
+                  right-click → Open. Check model status there first - skip
+                  pairing if unavailable (wrong Mac / region).
                 </p>
+                <Input
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="Paste token from menu bar → Copy bridge token"
+                  value={bridgeTokenDraft}
+                  onChange={(e) => setBridgeTokenDraft(e.target.value)}
+                  disabled={busy}
+                />
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    className="flex-1"
+                    disabled={busy || !bridgeTokenDraft.trim()}
+                    onClick={saveBridgeToken}
+                  >
+                    {busy ? "Saving…" : "Pair bridge"}
+                  </Button>
+                  {bridge?.tokenConfigured ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={clearBridgeToken}
+                    >
+                      Unpair
+                    </Button>
+                  ) : null}
+                </div>
                 <p className="text-[11px]">
-                  Same Mac only. Put the token the helper prints into the host
-                  `.env` as <code className="text-foreground">AKI_WISP_BRIDGE_TOKEN</code>.
+                  Token is stored encrypted for your account. The API must
+                  reach the bridge on this Mac (localhost) for now.
                 </p>
               </div>
             </div>

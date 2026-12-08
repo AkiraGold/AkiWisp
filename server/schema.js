@@ -24,7 +24,7 @@ export const users = pgTable("users", {
     .notNull(),
 });
 
-/** Encrypted BYO provider keys (AES-GCM). Bridge tokens stay machine-local. */
+/** Encrypted BYO provider keys + bridge pairing token (AES-GCM). */
 export const providerSecrets = pgTable(
   "provider_secrets",
   {

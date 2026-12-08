@@ -1,15 +1,9 @@
 import { spawn } from "node:child_process";
+import { currentUserId } from "../authContext.js";
+import { getBridgeToken } from "../secretsStore.js";
 
 const SERVICE_TYPE = "_akiwisp-bridge._tcp";
 const DEFAULT_PORT = 8791;
-
-export function bridgeToken() {
-  return String(process.env.AKI_WISP_BRIDGE_TOKEN || "").trim();
-}
-
-export function bridgeUrlOverride() {
-  return String(process.env.AKI_WISP_BRIDGE_URL || "").trim().replace(/\/$/, "");
-}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -86,7 +80,7 @@ function isLoopbackHost(host) {
   );
 }
 
-/** Health is public — never attach the bridge token (LAN mDNS can be spoofed). */
+// Health is public; never send the bridge token (mDNS can be spoofed).
 async function probeHealth(baseUrl, signal) {
   const response = await fetch(`${baseUrl}/health`, {
     method: "GET",
@@ -97,22 +91,8 @@ async function probeHealth(baseUrl, signal) {
   return { baseUrl, data };
 }
 
-function allowLanDiscovery() {
-  return ["1", "true", "yes", "on"].includes(
-    String(process.env.AKI_WISP_BRIDGE_ALLOW_LAN || "")
-      .trim()
-      .toLowerCase()
-  );
-}
-
-/**
- * Prefer AKI_WISP_BRIDGE_URL, then localhost, then Bonjour.
- * Non-loopback Bonjour requires AKI_WISP_BRIDGE_ALLOW_LAN=1 (cleartext; opt-in only).
- */
-export async function discoverBridge({ timeoutMs = 2_500 } = {}) {
-  const token = bridgeToken();
-  const override = bridgeUrlOverride();
-
+/** Localhost, then loopback Bonjour. Token is the user's Connections pairing. */
+export async function discoverBridge({ timeoutMs = 2_500, token = null } = {}) {
   async function probe(baseUrl) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1_500);
@@ -123,70 +103,55 @@ export async function discoverBridge({ timeoutMs = 2_500 } = {}) {
     }
   }
 
-  if (override) {
-    const hit = await probe(override);
-    if (hit) {
-      return {
-        baseUrl: hit.baseUrl,
-        token,
-        source: "env",
-        modelAvailable: hit.data?.modelAvailable !== false,
-        raw: hit.data,
-      };
-    }
-    return null;
+  function hitResult(hit, source, extra = {}) {
+    return {
+      baseUrl: hit.baseUrl,
+      token: token || null,
+      source,
+      version: hit.data?.version || null,
+      modelAvailable: hit.data?.modelAvailable !== false,
+      raw: hit.data,
+      ...extra,
+    };
   }
 
   const fallback = `http://127.0.0.1:${DEFAULT_PORT}`;
   const localHit = await probe(fallback);
-  if (localHit) {
-    return {
-      baseUrl: localHit.baseUrl,
-      token,
-      source: "localhost",
-      modelAvailable: localHit.data?.modelAvailable !== false,
-      raw: localHit.data,
-    };
-  }
+  if (localHit) return hitResult(localHit, "localhost");
 
   const instances = await browseBonjour(timeoutMs);
-  const allowLan = allowLanDiscovery();
-  const ordered = [
-    ...instances.filter((i) => isLoopbackHost(i.host)),
-    ...(allowLan ? instances.filter((i) => !isLoopbackHost(i.host)) : []),
-  ];
-
-  for (const instance of ordered) {
+  for (const instance of instances.filter((i) => isLoopbackHost(i.host))) {
     const baseUrl = `http://${instance.host}:${instance.port}`;
     const hit = await probe(baseUrl);
     if (hit) {
-      return {
-        baseUrl: hit.baseUrl,
-        token,
-        source: "bonjour",
-        name: instance.name,
-        modelAvailable: hit.data?.modelAvailable !== false,
-        raw: hit.data,
-      };
+      return hitResult(hit, "bonjour", { name: instance.name });
     }
   }
 
   return null;
 }
 
-let cache = { at: 0, value: null };
+let cache = { at: 0, value: null, userId: null, token: null };
 const CACHE_MS = 5_000;
 
-export async function getBridgeEndpoint() {
+export async function getBridgeEndpoint(userId = currentUserId()) {
+  const token = await getBridgeToken(userId);
   const now = Date.now();
-  if (cache.value && now - cache.at < CACHE_MS) return cache.value;
-  const value = await discoverBridge();
-  cache = { at: now, value };
+  if (
+    cache.value &&
+    cache.userId === userId &&
+    cache.token === token &&
+    now - cache.at < CACHE_MS
+  ) {
+    return cache.value;
+  }
+  const value = await discoverBridge({ token });
+  cache = { at: now, value, userId, token };
   return value;
 }
 
 export function clearBridgeCache() {
-  cache = { at: 0, value: null };
+  cache = { at: 0, value: null, userId: null, token: null };
 }
 
 export async function waitBriefly(ms = 50) {

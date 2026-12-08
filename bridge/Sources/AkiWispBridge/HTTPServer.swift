@@ -199,7 +199,7 @@ final class HTTPServer: @unchecked Sendable {
     do {
       if method == "GET" && (path == "/health" || path == "/v1/health") {
         let payload = """
-        {"ok":true,"modelAvailable":\(ChatEngine.modelAvailable),"availability":"\(ChatEngine.availabilityMessage())"}
+        {"ok":true,"version":"\(BridgeVersion.current)","modelAvailable":\(ChatEngine.modelAvailable),"availability":"\(jsonEscape(ChatEngine.availabilityMessage()))"}
         """
         respond(connection, status: 200, body: payload)
         return

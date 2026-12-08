@@ -65,14 +65,13 @@ export function assertLocalApiRequest(
   const tokenOk =
     Boolean(expectedToken) && tokensMatch(providedToken, expectedToken);
 
-  // skipApiToken: bridge route uses AKI_WISP_BRIDGE_TOKEN instead.
   if (!skipApiToken) {
     if (expectedToken) {
       if (!tokenOk) {
         return c.json({ error: { message: "Unauthorized" } }, 401);
       }
     } else if (!hostAllowed(c.req.header("host"))) {
-      // No API token → loopback Host allow-list only.
+      // No API token: loopback Host allow-list only.
       return c.json({ error: { message: "Forbidden host" } }, 403);
     }
   }

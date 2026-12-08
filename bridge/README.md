@@ -1,22 +1,44 @@
-# AkiWisp Siri Bridge
+# AkiWisp Bridge
 
-Local Apple Intelligence (Foundation Models) HTTP bridge. AkiWisp discovers it via Bonjour (`_akiwisp-bridge._tcp`) or `AKI_WISP_BRIDGE_URL`.
+Local Apple Intelligence (Foundation Models) HTTP helper for AkiWisp. The web app finds it on localhost (`127.0.0.1:8791`) or via Bonjour (`_akiwisp-bridge._tcp`).
 
-## Run
+Chat stays on this Mac - the bridge does not send prompts to the cloud.
+
+## What it does
+
+- Serves OpenAI-shaped `POST /v1/chat/completions` with a shared token
+- Advertises on Bonjour; `GET /health` reports `version` + model availability (no token)
+- Mints a token into Keychain on first launch (shown in an alert when opened as an `.app`)
+- Lives in the menu bar (status, copy token, quit)
+- Calls back to the API `POST /api/bridge/tools` when the on-device model uses tools
+
+## Setup
+
+**Users:** download **AkiWisp Bridge** from Connections, unzip, open the app, check the menu-bar icon. If the model is available, **Copy bridge token** and paste it under Connections → Apple on-device → Pair bridge. The token is stored encrypted for your account - not in server `.env`.
+
+If macOS blocks the app, right-click → Open.
+
+**Maintainers:** bump [`VERSION`](VERSION), then:
+
+```bash
+bun run bridge:package   # from repo root → bridge/dist/
+```
+
+Dev without packaging:
 
 ```bash
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-cd bridge
-swift run -c release akiwisp-bridge
+bun run bridge:build
+bun run bridge
 ```
 
-Mints a bridge token into Keychain on first launch (printed once). Put the same value in the API `.env`:
+Needs macOS 26+ and Xcode to build. After bridge code changes, re-run `bridge:package` so the Connections download stays current.
 
-```bash
-AKI_WISP_BRIDGE_TOKEN=...
-# recommended same-machine pin (skips Bonjour):
-AKI_WISP_BRIDGE_URL=http://127.0.0.1:8791
-```
+## Stack
+
+- Swift 6 / Apple Foundation Models
+- Network framework HTTP + Bonjour
+- Packaged as `AkiWisp Bridge.app` (menu bar / `LSUIElement`) via `scripts/package-bridge.mjs`
 
 ## Flags / env
 
@@ -25,19 +47,24 @@ AKI_WISP_BRIDGE_URL=http://127.0.0.1:8791
 | `BRIDGE_PORT` | `8791` | Listen port |
 | `BRIDGE_LAN` | off | Bind `0.0.0.0` (LAN). Default is loopback only |
 | `BRIDGE_NAME` | hostname | Bonjour instance name |
-| `BRIDGE_TOKEN` | Keychain | Override token (skips Keychain) |
-| `AKI_WISP_BRIDGE_ALLOW_LAN` | off | API may discover non-loopback Bonjour bridges (cleartext; opt-in) |
+| `BRIDGE_TOKEN` | Keychain | Override token on the bridge process (skips Keychain) |
+| `AKI_WISP_API_URL` | `http://127.0.0.1:8787` | Tool proxy base (bridge process only) |
 
-## API
+## Layout
 
-- `GET /health` — `{ ok, modelAvailable }` (no token; discovery only)
-- `POST /v1/chat/completions` — OpenAI-shaped chat; header `X-AkiWisp-Bridge-Token` required
-- Bonjour TXT: `path=/v1`, `proto=1`, `auth=1`
-
-Native Apple Foundation Models tools are registered in the bridge. When the model calls them, the bridge POSTs to the API `POST /api/bridge/tools` (same bridge token) and feeds results back into the session. Set `AKI_WISP_API_URL` (default `http://127.0.0.1:8787`) if the API is not on that host.
+```text
+VERSION                 single version source (also in health + Info.plist)
+Package.swift
+Sources/AkiWispBridge/  server, chat engine, tools, Keychain token, menu bar
+dist/                   packaged .app + zip + version.json (gitignored)
+```
 
 ## Security
 
-- Chat and tools require the shared token. Keep `BRIDGE_LAN` off unless you need another machine on the LAN (HTTP, no TLS).
-- Pin `AKI_WISP_BRIDGE_URL` for same-machine use. Non-loopback Bonjour discovery is off unless `AKI_WISP_BRIDGE_ALLOW_LAN=1`.
+- Chat and tools require the shared token (paired per AkiWisp account in Connections). Keep `BRIDGE_LAN` off unless you need another machine on the LAN (HTTP, no TLS).
+- The API only discovers loopback bridges (localhost / Bonjour on 127.0.0.1).
 - Health probes never send the token (mDNS advertisers are untrusted).
+
+## License
+
+All rights reserved.

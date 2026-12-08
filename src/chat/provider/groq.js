@@ -33,7 +33,7 @@ export function getErrorMessage(error) {
     return "This prompt needs more input tokens than the free-tier ITPM cap allows. For rich ```ui threads, upgrade Groq to Developer (~250k TPM) — truncating history isn't worth it.";
   }
   if (/siri bridge offline|bridge_offline/i.test(message)) {
-    return "Apple on-device bridge is offline. Run `bun run bridge` and set AKI_WISP_BRIDGE_TOKEN.";
+    return "Apple on-device bridge is offline. Open AkiWisp Bridge from Connections and pair its menu-bar token.";
   }
   if (/rate limit reached/i.test(message)) {
     return "Groq rate limit hit. Wait a few seconds and retry, or switch models.";

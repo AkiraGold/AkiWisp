@@ -5,13 +5,15 @@ import { fileURLToPath } from "node:url";
 import { and, eq } from "drizzle-orm";
 import { currentUserId } from "./authContext.js";
 import { db } from "./db.js";
+import { tokensMatch } from "./requestGuard.js";
 import { providerSecrets } from "./schema.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LEGACY_KEYS_PATH = path.join(__dirname, "data", "provider-keys.json");
 const LEGACY_MIGRATED_PATH = `${LEGACY_KEYS_PATH}.migrated`;
 
-const PROVIDERS = ["groq", "anthropic"];
+const PROVIDERS = ["groq", "anthropic", "local_siri"];
+export const BRIDGE_SECRET_PROVIDER = "local_siri";
 
 let migratePromise = null;
 
@@ -197,7 +199,40 @@ export async function getProviderKeyStatus(userId = currentUserId()) {
   return {
     groq: statusFor("groq"),
     anthropic: statusFor("anthropic"),
+    local_siri: statusFor(BRIDGE_SECRET_PROVIDER),
   };
+}
+
+export async function getBridgeToken(userId = currentUserId()) {
+  return getStoredProviderKey(BRIDGE_SECRET_PROVIDER, userId);
+}
+
+export async function setBridgeToken(token, userId = currentUserId()) {
+  return setStoredProviderKeys(
+    { [BRIDGE_SECRET_PROVIDER]: token },
+    userId
+  );
+}
+
+/** Match a bridge→API tool callback token to the paired account. */
+export async function findUserIdForBridgeToken(provided) {
+  const got = normalizeKey(provided);
+  if (!got) return null;
+  await ensureMigrated();
+  const rows = await db
+    .select()
+    .from(providerSecrets)
+    .where(eq(providerSecrets.provider, BRIDGE_SECRET_PROVIDER));
+  for (const row of rows) {
+    let token = null;
+    try {
+      token = normalizeKey(decryptSecret(row.ciphertext, row.nonce));
+    } catch {
+      continue;
+    }
+    if (token && tokensMatch(got, token)) return row.userId;
+  }
+  return null;
 }
 
 /**

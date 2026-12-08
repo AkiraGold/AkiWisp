@@ -12,6 +12,7 @@
 /build
 /dist
 /bridge/.build
+/bridge/dist
 
 # misc
 .DS_Store

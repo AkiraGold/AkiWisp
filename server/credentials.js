@@ -443,11 +443,17 @@ export async function setProviderEnabledModels(
 export async function ensureSiriCredentialAndGrants(
   userId = currentUserId()
 ) {
+  const { getBridgeToken } = await import("./secretsStore.js");
+  const token = await getBridgeToken(userId);
+  if (!token) {
+    await disableProviderGrants(LOCAL_SIRI_PROVIDER, userId);
+    return null;
+  }
   return ensureProviderCredentialAndGrants({
     userId,
     provider: LOCAL_SIRI_PROVIDER,
     label: "Apple on-device (bridge)",
-    rawKey: "local-siri-bridge",
+    rawKey: token,
     models: SIRI_MODELS,
   });
 }
@@ -481,7 +487,8 @@ function catalogMeta(modelId) {
 
 export async function listEnabledModels(userId = currentUserId()) {
   await ensureAllProviderGrants(userId);
-  const bridge = await getBridgeEndpoint();
+  const bridge = await getBridgeEndpoint(userId);
+  const bridgeReady = Boolean(bridge?.token && bridge);
 
   const rows = await db
     .select({
@@ -502,7 +509,7 @@ export async function listEnabledModels(userId = currentUserId()) {
   const defaultId = getDefaultGroqModelId();
   return rows
     .filter(
-      (row) => row.modelId !== LOCAL_SIRI_MODEL_ID || Boolean(bridge)
+      (row) => row.modelId !== LOCAL_SIRI_MODEL_ID || bridgeReady
     )
     .map((row) => {
       const meta = catalogMeta(row.modelId);
