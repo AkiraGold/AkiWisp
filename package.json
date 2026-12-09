@@ -76,7 +76,9 @@
     "test:history-fences": "bun scripts/test-history-fences.mjs",
     "test:focus": "bun scripts/test-focus-text.mjs",
     "test:memory-dupes": "bun scripts/test-memory-dupes.mjs",
-    "test:calculate": "bun scripts/test-calculate.mjs"
+    "test:calculate": "bun scripts/test-calculate.mjs",
+    "test:helper": "bun scripts/test-helper.mjs",
+    "test:helper-routing": "bun scripts/test-helper-routing.mjs"
   },
   "browserslist": {
     "production": [

@@ -2,6 +2,7 @@ import { getCurrentDateTime } from "../datetime.js";
 import { geocodePlace, searchPlaces } from "../geocode.js";
 import { browsePage } from "./browse.js";
 import { calculate } from "./calculate.js";
+import { runHelper } from "./helper.js";
 import { fetchUrl } from "./fetchPage.js";
 import { applyFocus, readTopResults } from "./focus.js";
 import {
@@ -20,6 +21,24 @@ export const TOOL_DEFINITIONS = [
       parameters: {
         type: "object",
         properties: {},
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "ask_helper",
+      description:
+        "Cheap, private on-device helper. Use it for light text work on text you already have: summarize (short bullets), rewrite, or extract (a plain list). Do not use it for research, math, or facts; use the other tools for those. It may be unavailable; then do the task yourself.",
+      parameters: {
+        type: "object",
+        properties: {
+          task: { type: "string", enum: ["summarize", "rewrite", "extract"] },
+          text: { type: "string", description: "The text to work on (max 12k chars)" },
+          instructions: { type: "string", description: "Optional short extra instruction" },
+        },
+        required: ["task", "text"],
         additionalProperties: false,
       },
     },
@@ -247,6 +266,8 @@ export async function executeToolCall(toolCall) {
       return getCurrentDateTime();
     case "calculate":
       return calculate(args.expression);
+    case "ask_helper":
+      return runHelper(args);
     case "web_search": {
       const result = await webSearch(args.query, {
         limit: Math.min(10, Math.max(1, Number(args.limit) || 5)),

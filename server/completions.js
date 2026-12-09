@@ -31,7 +31,7 @@ import {
 } from "./openaiEndpoints.js";
 import { ANTHROPIC_PROVIDER } from "./models/anthropicCatalog.js";
 import { GROQ_PROVIDER, modelSupportsTools } from "./models/groqCatalog.js";
-import { LOCAL_SIRI_PROVIDER } from "./models/siriCatalog.js";
+import { LOCAL_SIRI_MODEL_ID, LOCAL_SIRI_PROVIDER } from "./models/siriCatalog.js";
 import {
   TOOL_DEFINITIONS,
   appendPresentationFences,
@@ -533,6 +533,18 @@ export async function handleChatCompletions(c) {
   const incoming = Array.isArray(body.messages) ? body.messages : [];
   if (!incoming.length) {
     return c.json({ error: { message: "messages required" } }, 400);
+  }
+
+  if (body.model === LOCAL_SIRI_MODEL_ID) {
+    return c.json(
+      {
+        error: {
+          message:
+            "The Apple helper is not a chat model. Cloud models call it through the ask_helper tool.",
+        },
+      },
+      400
+    );
   }
 
   let grant;

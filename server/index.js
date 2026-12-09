@@ -30,6 +30,7 @@ import { getCurrentDateTime } from "./datetime.js";
 import { geocodePlace } from "./geocode.js";
 import { ANTHROPIC_PROVIDER } from "./models/anthropicCatalog.js";
 import { GROQ_PROVIDER } from "./models/groqCatalog.js";
+import { LOCAL_SIRI_MODEL_ID } from "./models/siriCatalog.js";
 import { isAllowedWebOrigin } from "./lanOrigin.js";
 import {
   apiAccessToken,
@@ -157,7 +158,9 @@ app.get("/api/health", (c) =>
 
 app.get("/api/models", async (c) => {
   const userId = c.get("userId");
-  const models = await listEnabledModels(userId);
+  const models = (await listEnabledModels(userId)).filter(
+    (model) => model.id !== LOCAL_SIRI_MODEL_ID
+  );
   const memoryModelId = await getMemoryModelId(userId);
   return c.json({
     models,
