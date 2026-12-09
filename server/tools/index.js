@@ -3,7 +3,7 @@ import { geocodePlace, searchPlaces } from "../geocode.js";
 import { browsePage } from "./browse.js";
 import { calculate } from "./calculate.js";
 import { fetchUrl } from "./fetchPage.js";
-import { applyFocus } from "./focus.js";
+import { applyFocus, readTopResults } from "./focus.js";
 import {
   executeShowNav,
   executeShowPlaces,
@@ -59,6 +59,13 @@ export const TOOL_DEFINITIONS = [
             description: "Max results (1-10)",
             minimum: 1,
             maximum: 10,
+          },
+          read: {
+            type: "integer",
+            description:
+              "Also open the top N result pages (0-3) and return the passages that match the query as `pages`. Use it when snippets are not enough.",
+            minimum: 0,
+            maximum: 3,
           },
         },
         required: ["query"],
@@ -240,10 +247,16 @@ export async function executeToolCall(toolCall) {
       return getCurrentDateTime();
     case "calculate":
       return calculate(args.expression);
-    case "web_search":
-      return webSearch(args.query, {
+    case "web_search": {
+      const result = await webSearch(args.query, {
         limit: Math.min(10, Math.max(1, Number(args.limit) || 5)),
       });
+      const read = Math.min(3, Math.max(0, Math.floor(Number(args.read)) || 0));
+      if (read && result.results?.length) {
+        result.pages = await readTopResults(result.results, args.query, read, fetchUrl, 350);
+      }
+      return result;
+    }
     case "search_places": {
       const countrycodes = Object.prototype.hasOwnProperty.call(
         args,

@@ -70,6 +70,7 @@ enum ToolRuntime {
   }
 
   static let maxCallsPerTurn = 6
+  nonisolated(unsafe) static var pageBudget = 2
 
   static func execute(name: String, arguments: [String: Any]) async throws -> String {
     let argumentsJSON: String = {

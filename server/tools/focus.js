@@ -42,3 +42,21 @@ export function applyFocus(result, focus) {
   if (!focus || !result?.ok || typeof result.text !== "string") return result;
   return { ...result, text: focusText(result.text, focus), focused: true };
 }
+
+/** Fetch the first `count` readable result pages and keep the passages that match `query`. */
+export async function readTopResults(results, query, count, fetcher, maxChars = 500) {
+  const candidates = (results || []).filter((item) => item?.url).slice(0, count + 2);
+  const settled = await Promise.allSettled(candidates.map((item) => fetcher(item.url)));
+  const pages = [];
+  settled.forEach((outcome, index) => {
+    if (pages.length >= count || outcome.status !== "fulfilled") return;
+    const page = outcome.value;
+    if (!page?.ok || typeof page.text !== "string" || !page.text.trim()) return;
+    pages.push({
+      title: candidates[index].title,
+      url: candidates[index].url,
+      excerpt: focusText(page.text, query, maxChars),
+    });
+  });
+  return pages;
+}

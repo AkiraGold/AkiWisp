@@ -46,7 +46,16 @@ enum ChatEngine {
   ) async throws -> ChatEngineResult {
     try ensureAvailable()
     ToolRuntime.resetInvocations()
-    let reply = try await respondOnce(messages: messages, enableTools: enableTools)
+    let reply: String
+    do {
+      reply = try await respondOnce(messages: messages, enableTools: enableTools)
+    } catch LanguageModelSession.GenerationError.exceededContextWindowSize {
+      // Tool output overflowed the small on-device window; retry with just the latest question.
+      ToolRuntime.resetInvocations()
+      let latest = [messages.first(where: { $0.role == "system" }), messages.last(where: { $0.role == "user" })]
+        .compactMap { $0 }
+      reply = try await respondOnce(messages: latest, enableTools: enableTools, pageBudget: 1)
+    }
     let tools = ToolRuntime.invocations
 
     var content = stripFenceBlocks(reply, languages: Self.uiFenceLanguages)
@@ -154,8 +163,10 @@ enum ChatEngine {
 
   private static func respondOnce(
     messages: [ChatMessage],
-    enableTools: Bool
+    enableTools: Bool,
+    pageBudget: Int = 2
   ) async throws -> String {
+    ToolRuntime.pageBudget = pageBudget
     let tools: [any Tool] = enableTools ? AkiTools.all : []
     let (instructions, turns, language) = splitMessages(messages, enableTools: enableTools)
 

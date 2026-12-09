@@ -35,7 +35,7 @@ struct CalculateTool: Tool {
 struct WebSearchTool: Tool {
   let name = "web_search"
   let description =
-    "Search the public web for news, docs, or general facts. Not for map locations of businesses — use search_places."
+    "Search the public web for news, docs, or general facts; also returns relevant text from the top pages. Not for map locations of businesses — use search_places."
 
   @Generable
   struct Arguments: Sendable {
@@ -46,7 +46,7 @@ struct WebSearchTool: Tool {
   func call(arguments: Arguments) async throws -> String {
     try await ToolRuntime.execute(
       name: name,
-      arguments: ["query": arguments.query, "limit": 5]
+      arguments: ["query": arguments.query, "limit": 4, "read": ToolRuntime.pageBudget]
     )
   }
 }
@@ -222,7 +222,7 @@ enum AkiTools {
   Greetings, thanks and small talk need no tool. Never guess numbers, dates, prices or facts you cannot know for sure.
   Time-dependent answers go stale: always call the tool again instead of reusing an earlier answer.
   Never do arithmetic or conversions in your head: use calculate (it can read the clock with now()). Your memory of formulas, epochs and constants is unreliable: for any specialised time scale, unit or standard, web_search its definition first, take the constants from the results, then calculate.
-  For live facts: web_search, then fetch_url a result page that contains the answer (converter pages that take the value in the URL work well), passing the exact value you need as focus, and answer from the returned text. If a page lacks the answer, try another result.
+  For live facts: web_search (it already returns text from the top pages); only if that is not enough, fetch_url a result page that contains the answer (converter pages that take the value in the URL work well), passing the exact value you need as focus, and answer from the returned text. If a page lacks the answer, try another result.
   Directions: geocode_place, then show_nav. Place listings: search_places, then show_places.
   Cards and maps are drawn by the app from show_nav/show_places - never write links, JSON or code blocks for them.
   After a tool returns, answer the question asked in one or two natural sentences using the tool's data. After show_nav just confirm the destination briefly (no steps, distances or times).
