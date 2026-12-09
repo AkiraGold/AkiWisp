@@ -3,13 +3,10 @@ import FoundationModels
 
 struct GetCurrentDatetimeTool: Tool {
   let name = "get_current_datetime"
-  let description = "Current date/time from the server clock."
+  let description = "Current date, time and timezone. Always call it for any question about today, now, the date, the day or the time - earlier answers in the chat are stale, never reuse them."
 
   @Generable
-  struct Arguments: Sendable {
-    @Guide(description: "Pass true to confirm.")
-    var confirm: Bool
-  }
+  struct Arguments: Sendable {}
 
   func call(arguments: Arguments) async throws -> String {
     _ = arguments
@@ -20,7 +17,7 @@ struct GetCurrentDatetimeTool: Tool {
 struct WebSearchTool: Tool {
   let name = "web_search"
   let description =
-    "Search the public web for news, docs, or general facts. Do not use for restaurant/shop/brand map locations — use search_places."
+    "Search the public web for news, docs, or general facts. Not for map locations of businesses — use search_places."
 
   @Generable
   struct Arguments: Sendable {
@@ -39,14 +36,14 @@ struct WebSearchTool: Tool {
 struct SearchPlacesTool: Tool {
   let name = "search_places"
   let description =
-    "Find mapped businesses/POIs via OpenStreetMap when the user explicitly asks for locations or nearby places. " +
-    "Put brand + geography in the query (city/region/country as needed). Not for domains, usernames, or non-map questions."
+    "List several businesses or points of interest (shops, restaurants, brands) in an area. " +
+    "Not for a single city/address destination - use geocode_place for that."
 
   @Generable
   struct Arguments: Sendable {
     @Guide(
       description:
-        "Must keep the brand or place name the user asked for, plus geography — e.g. Subway Trnava. Never drop the brand and search generic restaurants."
+        "Keep the brand or place name the user asked for, plus geography (city/region)."
     )
     var query: String
   }
@@ -61,11 +58,13 @@ struct SearchPlacesTool: Tool {
 
 struct GeocodePlaceTool: Tool {
   let name = "geocode_place"
-  let description = "Resolve a place or address to lat/lng."
+  let description =
+    "Look up one destination (city, address, landmark) to get its name, address and lat/lng. Use before show_nav. " +
+    "Pass the place in its dictionary (nominative) form, not a grammatically inflected one."
 
   @Generable
   struct Arguments: Sendable {
-    @Guide(description: "Place name or address")
+    @Guide(description: "Place name or address in dictionary form")
     var query: String
   }
 
@@ -113,30 +112,100 @@ struct BrowsePageTool: Tool {
   }
 }
 
+struct ShowNavTool: Tool {
+  let name = "show_nav"
+  let description =
+    "Show navigation buttons for one destination. Call after geocode_place, " +
+    "using that result's name/address/lat/lng. Never invent coordinates."
+
+  @Generable
+  struct Arguments: Sendable {
+    @Guide(description: "Destination name from the geocode/search result")
+    var name: String
+    @Guide(description: "Destination address from the geocode/search result")
+    var address: String
+    @Guide(description: "Latitude from the geocode/search result")
+    var lat: Double
+    @Guide(description: "Longitude from the geocode/search result")
+    var lng: Double
+    @Guide(description: "Optional: driving, walking, or transit")
+    var mode: String?
+  }
+
+  func call(arguments: Arguments) async throws -> String {
+    let stop: [String: Any] = [
+      "name": arguments.name,
+      "address": arguments.address,
+      "lat": arguments.lat,
+      "lng": arguments.lng,
+    ]
+    let payload: [String: Any] = [
+      "mode": (arguments.mode?.isEmpty == false ? arguments.mode! : "driving"),
+      "providers": ["google"],
+      "origin": "my_location",
+      "stops": [stop],
+    ]
+    return ToolRuntime.presentLocal(name: name, arguments: payload)
+  }
+}
+
+@Generable
+struct PlaceArgument: Sendable {
+  @Guide(description: "Place name from search_places")
+  var name: String
+  @Guide(description: "Address from search_places")
+  var address: String
+  @Guide(description: "Latitude from search_places")
+  var lat: Double
+  @Guide(description: "Longitude from search_places")
+  var lng: Double
+}
+
+struct ShowPlacesTool: Tool {
+  let name = "show_places"
+  let description =
+    "Show place cards and a map for places found with search_places. " +
+    "Copy values from the results; never invent places."
+
+  @Generable
+  struct Arguments: Sendable {
+    @Guide(description: "Places taken from search_places results", .maximumCount(10))
+    var places: [PlaceArgument]
+  }
+
+  func call(arguments: Arguments) async throws -> String {
+    let places: [[String: Any]] = arguments.places.map {
+      ["name": $0.name, "address": $0.address, "lat": $0.lat, "lng": $0.lng]
+    }
+    return ToolRuntime.presentLocal(name: name, arguments: ["places": places])
+  }
+}
+
 enum AkiTools {
   static let all: [any Tool] = [
     GetCurrentDatetimeTool(),
     WebSearchTool(),
     SearchPlacesTool(),
     GeocodePlaceTool(),
+    ShowNavTool(),
+    ShowPlacesTool(),
     FetchUrlTool(),
     BrowsePageTool(),
   ]
 
-  static let withoutPlaces: [any Tool] = [
-    GetCurrentDatetimeTool(),
-    WebSearchTool(),
-    GeocodePlaceTool(),
-    FetchUrlTool(),
-    BrowsePageTool(),
-  ]
+  /// Tools whose results go stale quickly; see ChatEngine.toolHistory.
+  static let staleTools: Set<String> = ["get_current_datetime"]
 
   static let instructionBlurb = """
-  You have tools. Use them only when the latest user message needs real-world data.
-  search_places: only for explicit map/business/POI questions (nearby restaurants, brand locations in a city, "where is this store").
-  Do NOT call search_places for domains, usernames, filenames, coding, chitchat, roleplay, or when the user says they are not looking up places.
-  Do NOT re-list or re-emit earlier ```places / ```map blocks unless the latest message asks for places again.
-  web_search: news, docs, general facts — not restaurant/shop map pins.
-  Never invent places or claim none exist unless search_places returned empty. Then emit ```places with every result.
+  You are a helpful assistant. Answer only the user's latest message; earlier turns are context, never text to repeat.
+  Time-dependent answers go stale: always call the tool again instead of reusing an earlier answer.
+  Greetings, thanks and small talk need no tool. Call a tool only when the latest message asks for something you cannot know: current date/time, live facts, places, or directions.
+  Directions: geocode_place, then show_nav. Place listings: search_places, then show_places.
+  Cards and maps are drawn by the app from show_nav/show_places - never write links, JSON or code blocks for them.
+  After a tool returns, answer the question asked in one or two natural sentences using the tool's data. After show_nav just confirm the destination briefly (no steps, distances or times).
   """
+
+  static func languageLine(_ language: String) -> String {
+    "The user writes in \(language). Write your whole reply in \(language), regardless of the language of earlier turns."
+  }
 }

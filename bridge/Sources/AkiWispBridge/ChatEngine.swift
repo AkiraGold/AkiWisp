@@ -1,5 +1,6 @@
 import Foundation
 import FoundationModels
+import NaturalLanguage
 
 struct ChatMessage: Decodable {
   let role: String
@@ -45,94 +46,18 @@ enum ChatEngine {
   ) async throws -> ChatEngineResult {
     try ensureAvailable()
     ToolRuntime.resetInvocations()
-    var content = try await respondOnce(messages: messages, enableTools: enableTools)
-    var tools = ToolRuntime.invocations
+    let reply = try await respondOnce(messages: messages, enableTools: enableTools)
+    let tools = ToolRuntime.invocations
 
-    if enableTools && tools.isEmpty && shouldNudgeForTools(messages) {
-      ToolRuntime.resetInvocations()
-      var nudged = messages
-      nudged.append(
-        ChatMessage(
-          role: "user",
-          content:
-            "You answered without calling any tool. " +
-            "If the latest user message needs real-world data and a registered tool applies " +
-            "(explicit place/business listings → search_places; web facts → web_search; etc.), call it now and answer from the result. " +
-            "If the message is chitchat, a refusal of place lookup, thanks, or otherwise needs no tool, keep a normal short reply — do not reuse an earlier place listing."
-        )
-      )
-      content = try await respondOnce(messages: nudged, enableTools: true)
-      tools = ToolRuntime.invocations
-    }
-
-    let placeQuery = looksLikePlaceQuery(lastUserText(messages))
-    let names = tools.map(\.name)
-
-    // On-device JSON for places/map is often invalid — prefer tool-built fences.
-    if enableTools && placeQuery && names.contains("search_places"),
-       let fences = placesFencesFromTools()
-    {
-      let prose = stripFenceBlocks(
-        content,
-        languages: ["places", "place", "map"]
-      )
+    var content = stripFenceBlocks(reply, languages: Self.uiFenceLanguages)
       .trimmingCharacters(in: .whitespacesAndNewlines)
-      content = prose.isEmpty ? fences : prose + "\n\n" + fences
-    } else if !placeQuery {
-      content = stripFenceBlocks(
-        content,
-        languages: ["places", "place", "map", "nav"]
-      )
-      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if let fences = presentationFencesFromTools() {
+      content = content.isEmpty ? fences : content + "\n\n" + fences
     }
-
     return ChatEngineResult(content: content, tools: tools)
   }
 
-  private static func lastUserText(_ messages: [ChatMessage]) -> String {
-    messages.last(where: { $0.role == "user" })?.content?
-      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-  }
-
-  private static func looksLikePlaceQuery(_ raw: String) -> Bool {
-    let text = raw.lowercased()
-    if text.isEmpty { return false }
-    if text.range(
-      of: #"\b(not|n't|never|don'?t)\b[\s\S]{0,48}\b(look(ing)?\s*up|search(ing)?)\b[\s\S]{0,24}\b(places?|locations?|map)\b"#,
-      options: .regularExpression
-    ) != nil {
-      return false
-    }
-    let patterns = [
-      #"\b(restaurants?|shops?|stores?|cafes?|nearby|nearest|map(?:\s*pin)?s?|search_places)\b"#,
-      #"\b(?:places?|locations?)\s+(?:near|nearby|around|in|of|for)\b"#,
-      #"\bwhere (?:is|are|can i find)\b"#,
-      #"\bfind\b(?![\s\S]{0,48}\b(?:bug|error|errors|function|file|code|line)\b).{0,60}\bin\b"#,
-      #"\b(subways?|mcdonald'?s?|starbucks|lidl|albert|tesco)\b"#,
-    ]
-    return patterns.contains { text.range(of: $0, options: .regularExpression) != nil }
-  }
-
-  private static func shouldNudgeForTools(_ messages: [ChatMessage]) -> Bool {
-    let lastUser = lastUserText(messages)
-    guard !lastUser.isEmpty else { return false }
-    let text = lastUser.lowercased()
-    if text.range(
-      of: #"\b(not|n't|never|don'?t)\b[\s\S]{0,48}\b(look(ing)?\s*up|search(ing)?)\b[\s\S]{0,24}\b(places?|locations?|map)\b"#,
-      options: .regularExpression
-    ) != nil {
-      return false
-    }
-    if text.count <= 80,
-       text.range(
-        of: #"\b(thanks|thank you|ok|okay|got it|cool|great|never ?mind|nm|m+r+o*w+|nya+|meow)\b"#,
-        options: .regularExpression
-       ) != nil
-    {
-      return false
-    }
-    return true
-  }
+  private static let uiFenceLanguages: Set<String> = ["nav", "places", "place", "map"]
 
   private static func stripFenceBlocks(_ text: String, languages: Set<String>) -> String {
     let pattern = "```([\\w-]*)\\n?[\\s\\S]*?```"
@@ -156,44 +81,49 @@ enum ChatEngine {
     )
   }
 
-  private static func placesFencesFromTools() -> String? {
-    guard
-      let raw = ToolRuntime.invocations.last(where: { $0.name == "search_places" })?.result,
-      let data = raw.data(using: .utf8),
-      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let places = obj["places"] as? [[String: Any]],
-      !places.isEmpty
-    else {
-      return nil
+  private static func presentationFencesFromTools() -> String? {
+    var blocks: [String] = []
+
+    if let inv = ToolRuntime.invocations.last(where: { $0.name == "show_nav" }),
+       let obj = jsonObject(inv.argumentsJSON),
+       let navJson = jsonString(obj)
+    {
+      blocks.append("```nav\n\(navJson)\n```")
     }
 
-    let placesPayload: [String: Any] = ["places": places]
-    guard
-      let placesData = try? JSONSerialization.data(withJSONObject: placesPayload),
-      let placesJson = String(data: placesData, encoding: .utf8)
-    else {
-      return nil
-    }
-
-    var markers: [[String: Any]] = []
-    for place in places {
-      var marker: [String: Any] = [:]
-      if let lat = place["lat"] { marker["lat"] = lat }
-      if let lng = place["lng"] { marker["lng"] = lng }
-      if let name = place["name"] { marker["label"] = name }
-      if let address = place["address"] { marker["query"] = address }
-      if marker["lat"] != nil, marker["lng"] != nil {
-        markers.append(marker)
+    if let inv = ToolRuntime.invocations.last(where: { $0.name == "show_places" }),
+       let obj = jsonObject(inv.argumentsJSON),
+       let places = obj["places"] as? [[String: Any]],
+       !places.isEmpty
+    {
+      var payload: [String: Any] = ["places": places]
+      if let title = obj["title"] as? String { payload["title"] = title }
+      if let json = jsonString(payload) {
+        blocks.append("```places\n\(json)\n```")
+      }
+      let markers: [[String: Any]] = places.compactMap { place in
+        guard let lat = place["lat"], let lng = place["lng"] else { return nil }
+        var marker: [String: Any] = ["lat": lat, "lng": lng]
+        if let name = place["name"] as? String { marker["label"] = name }
+        if let address = place["address"] as? String { marker["query"] = address }
+        return marker
+      }
+      if !markers.isEmpty, let json = jsonString(["markers": markers]) {
+        blocks.append("```map\n\(json)\n```")
       }
     }
-    var mapJson = "{\"markers\":[]}"
-    if let mapData = try? JSONSerialization.data(withJSONObject: ["markers": markers]),
-       let encoded = String(data: mapData, encoding: .utf8)
-    {
-      mapJson = encoded
-    }
 
-    return "```places\n\(placesJson)\n```\n\n```map\n\(mapJson)\n```"
+    return blocks.isEmpty ? nil : blocks.joined(separator: "\n\n")
+  }
+
+  private static func jsonObject(_ text: String) -> [String: Any]? {
+    guard let data = text.data(using: .utf8) else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+  }
+
+  private static func jsonString(_ object: [String: Any]) -> String? {
+    guard let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+    return String(data: data, encoding: .utf8)
   }
 
   static func stream(
@@ -213,43 +143,96 @@ enum ChatEngine {
     return result
   }
 
+  /// Tool-call entries per reply, so the model doesn't reuse stale tool results.
+  nonisolated(unsafe) private static var toolHistory:
+    [(key: String, entries: [Transcript.Entry], stale: Bool)] = []
+
+  private static func historyKey(_ text: String) -> String {
+    stripFenceBlocks(text, languages: uiFenceLanguages)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
   private static func respondOnce(
     messages: [ChatMessage],
     enableTools: Bool
   ) async throws -> String {
-    let (instructions, prompt) = splitPrompt(messages, enableTools: enableTools)
-    let session = makeSession(
-      instructions: instructions,
-      enableTools: enableTools,
-      messages: messages
-    )
+    let tools: [any Tool] = enableTools ? AkiTools.all : []
+    let (instructions, turns, language) = splitMessages(messages, enableTools: enableTools)
+
+    let base = LanguageModelSession(tools: tools, instructions: instructions)
+    var entries = Array(base.transcript)
+    let history = Array(turns.dropLast())
+    var skipped = Set<Int>()
+    for (i, turn) in history.enumerated() where !turn.isUser {
+      if let past = toolHistory.last(where: { $0.key == turn.text }), past.stale {
+        skipped.insert(i)
+        if i > 0, history[i - 1].isUser { skipped.insert(i - 1) }
+      }
+    }
+    for (i, turn) in history.enumerated() where !skipped.contains(i) {
+      let segment = Transcript.Segment.text(.init(content: turn.text))
+      if turn.isUser {
+        entries.append(.prompt(.init(segments: [segment])))
+      } else {
+        if enableTools, let past = toolHistory.last(where: { $0.key == turn.text }) {
+          entries.append(contentsOf: past.entries)
+        }
+        entries.append(.response(.init(assetIDs: [], segments: [segment])))
+      }
+    }
+    let session = LanguageModelSession(tools: tools, transcript: Transcript(entries: entries))
+    let seen = entries.count
+
+    var prompt = turns.last?.text ?? "Hello"
+    if turns.last?.isUser == false { prompt = "Continue." }
+    if let language { prompt += "\n\n(Your reply must be written in \(language), even if earlier turns used another language.)" }
     let response = try await session.respond(to: prompt)
+
+    let turnEntries = Array(session.transcript).dropFirst(seen + 1).filter {
+      switch $0 {
+      case .toolCalls, .toolOutput: return true
+      default: return false
+      }
+    }
+    if !turnEntries.isEmpty {
+      let stale = ToolRuntime.invocations.contains { AkiTools.staleTools.contains($0.name) }
+      toolHistory.append((historyKey(response.content), Array(turnEntries), stale))
+      if toolHistory.count > 40 { toolHistory.removeFirst(toolHistory.count - 40) }
+    }
     return response.content
   }
 
-  private static func makeSession(
-    instructions: String?,
-    enableTools: Bool,
-    messages: [ChatMessage] = []
-  ) -> LanguageModelSession {
-    let tools: [any Tool]
-    if !enableTools {
-      tools = []
-    } else if looksLikePlaceQuery(lastUserText(messages)) {
-      tools = AkiTools.all
-    } else {
-      tools = AkiTools.withoutPlaces
+  /// Returns nil when unsure (short greetings misdetect), so the model just mirrors the user.
+  private static func userLanguageName(_ messages: [ChatMessage]) -> String? {
+    let userTexts = messages.filter { $0.role == "user" }
+      .compactMap { $0.content?.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    guard let last = userTexts.last else { return nil }
+
+    var hints: [NLLanguage: Double] = [:]
+    for tag in Locale.preferredLanguages.prefix(3) {
+      let code = Locale(identifier: tag).language.languageCode?.identifier ?? tag
+      hints[NLLanguage(rawValue: code)] = 0.15
     }
-    if let instructions, !instructions.isEmpty {
-      return LanguageModelSession(tools: tools, instructions: instructions)
+
+    func best(_ text: String) -> (NLLanguage, Double)? {
+      let recognizer = NLLanguageRecognizer()
+      recognizer.languageHints = hints
+      recognizer.processString(text)
+      guard let top = recognizer.languageHypotheses(withMaximum: 1).first else { return nil }
+      return (top.key, top.value)
     }
-    if enableTools {
-      return LanguageModelSession(
-        tools: tools,
-        instructions: AkiTools.instructionBlurb
-      )
+
+    let minConfidence = 0.8
+    var pick = best(last)
+    if pick == nil || pick!.1 < minConfidence, userTexts.count > 1 {
+      pick = best(userTexts.suffix(3).joined(separator: ". ")) ?? pick
     }
-    return LanguageModelSession()
+    guard let (language, confidence) = pick,
+          language != .undetermined,
+          confidence >= minConfidence
+    else { return nil }
+    return Locale(identifier: "en").localizedString(forLanguageCode: language.rawValue)
   }
 
   private static func ensureAvailable() throws {
@@ -260,34 +243,42 @@ enum ChatEngine {
     }
   }
 
-  private static func splitPrompt(
+  private struct Turn {
+    let isUser: Bool
+    let text: String
+  }
+
+  private static func splitMessages(
     _ messages: [ChatMessage],
     enableTools: Bool
-  ) -> (String?, String) {
+  ) -> (String?, [Turn], String?) {
     var instructions: [String] = []
-    var turns: [String] = []
+    var turns: [Turn] = []
     for message in messages {
-      let text = (message.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      var text = (message.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if message.role == "assistant" {
+        // Models copy fences they see in history, so strip them.
+        text = stripFenceBlocks(text, languages: uiFenceLanguages)
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+      }
       guard !text.isEmpty else { continue }
       switch message.role {
       case "system":
         instructions.append(text)
       case "assistant":
-        turns.append("Assistant: \(text)")
+        turns.append(Turn(isUser: false, text: text))
       default:
-        turns.append("User: \(text)")
+        turns.append(Turn(isUser: true, text: text))
       }
     }
     if enableTools {
       instructions.append(AkiTools.instructionBlurb)
     }
-    let prompt: String
-    if turns.isEmpty {
-      prompt = "Hello"
-    } else {
-      prompt = turns.joined(separator: "\n\n") + "\n\nAssistant:"
+    let language = userLanguageName(messages)
+    if let language {
+      instructions.insert(AkiTools.languageLine(language), at: 0)
     }
-    let joinedInstructions = instructions.isEmpty ? nil : instructions.joined(separator: "\n\n")
-    return (joinedInstructions, prompt)
+    let joined = instructions.isEmpty ? nil : instructions.joined(separator: "\n\n")
+    return (joined, turns, language)
   }
 }

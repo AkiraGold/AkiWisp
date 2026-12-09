@@ -39,6 +39,36 @@ enum ToolRuntime {
     invocations = []
   }
 
+  /// Presentation tools (show_nav / show_places): echo locally — no HTTP.
+  static func presentLocal(name: String, arguments: [String: Any]) -> String {
+    var payload = arguments
+    payload["ok"] = true
+    payload["present"] = name == "show_nav" ? "nav" : "places"
+    let argumentsJSON: String = {
+      guard
+        let data = try? JSONSerialization.data(withJSONObject: arguments),
+        let text = String(data: data, encoding: .utf8)
+      else {
+        return "{}"
+      }
+      return text
+    }()
+    guard
+      let data = try? JSONSerialization.data(withJSONObject: payload),
+      let text = String(data: data, encoding: .utf8)
+    else {
+      let err = #"{"ok":false,"error":"present_encode_failed"}"#
+      invocations.append(
+        ToolInvocation(name: name, argumentsJSON: argumentsJSON, result: err)
+      )
+      return err
+    }
+    invocations.append(
+      ToolInvocation(name: name, argumentsJSON: argumentsJSON, result: text)
+    )
+    return text
+  }
+
   static func execute(name: String, arguments: [String: Any]) async throws -> String {
     let argumentsJSON: String = {
       guard
@@ -60,6 +90,10 @@ enum ToolRuntime {
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    let localeTag = Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
+    if !localeTag.isEmpty {
+      request.setValue(localeTag, forHTTPHeaderField: "Accept-Language")
+    }
     if !token.isEmpty {
       request.setValue(token, forHTTPHeaderField: "X-AkiWisp-Bridge-Token")
     }
