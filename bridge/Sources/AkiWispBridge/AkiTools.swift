@@ -14,6 +14,24 @@ struct GetCurrentDatetimeTool: Tool {
   }
 }
 
+struct CalculateTool: Tool {
+  let name = "calculate"
+  let description =
+    "Exact calculator. Supports + - * / % ^, parentheses, floor ceil round trunc abs sqrt min max pow mod ln log10 exp sin cos tan, pi, e, " +
+    "now() = current unix seconds, unix(\"2026-12-09T21:42:53Z\") = unix seconds of a date. " +
+    "Use it for every calculation or conversion instead of doing the math yourself."
+
+  @Generable
+  struct Arguments: Sendable {
+    @Guide(description: "Expression, e.g. floor((now() - 315964800 + 18) / 604800)")
+    var expression: String
+  }
+
+  func call(arguments: Arguments) async throws -> String {
+    try await ToolRuntime.execute(name: name, arguments: ["expression": arguments.expression])
+  }
+}
+
 struct WebSearchTool: Tool {
   let name = "web_search"
   let description =
@@ -186,6 +204,7 @@ struct ShowPlacesTool: Tool {
 enum AkiTools {
   static let all: [any Tool] = [
     GetCurrentDatetimeTool(),
+    CalculateTool(),
     WebSearchTool(),
     SearchPlacesTool(),
     GeocodePlaceTool(),
@@ -202,7 +221,8 @@ enum AkiTools {
   You are a helpful assistant. Answer only the user's latest message; earlier turns are context, never text to repeat.
   Greetings, thanks and small talk need no tool. Never guess numbers, dates, prices or facts you cannot know for sure.
   Time-dependent answers go stale: always call the tool again instead of reusing an earlier answer.
-  For conversions, calculations or live facts: web_search, then fetch_url a result page that contains the answer (converter pages that take the value in the URL work well), passing the exact value you need as focus, and answer from the returned text. If a page lacks the answer, try another result.
+  Never do arithmetic or conversions in your head: use calculate (it can read the clock with now()). Your memory of formulas, epochs and constants is unreliable: for any specialised time scale, unit or standard, web_search its definition first, take the constants from the results, then calculate.
+  For live facts: web_search, then fetch_url a result page that contains the answer (converter pages that take the value in the URL work well), passing the exact value you need as focus, and answer from the returned text. If a page lacks the answer, try another result.
   Directions: geocode_place, then show_nav. Place listings: search_places, then show_places.
   Cards and maps are drawn by the app from show_nav/show_places - never write links, JSON or code blocks for them.
   After a tool returns, answer the question asked in one or two natural sentences using the tool's data. After show_nav just confirm the destination briefly (no steps, distances or times).

@@ -1,6 +1,7 @@
 import { getCurrentDateTime } from "../datetime.js";
 import { geocodePlace, searchPlaces } from "../geocode.js";
 import { browsePage } from "./browse.js";
+import { calculate } from "./calculate.js";
 import { fetchUrl } from "./fetchPage.js";
 import { applyFocus } from "./focus.js";
 import {
@@ -19,6 +20,26 @@ export const TOOL_DEFINITIONS = [
       parameters: {
         type: "object",
         properties: {},
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "calculate",
+      description:
+        "Evaluate an arithmetic expression exactly. Supports + - * / % ^, parentheses, floor/ceil/round/trunc/abs/sqrt/min/max/pow/mod/ln/log10/exp/sin/cos/tan, pi, e, now() (current unix seconds) and unix(\"2026-12-09T21:42:53Z\") (unix seconds of a date). Use it for every calculation or conversion instead of doing the math yourself; look up unknown formulas or constants on the web first.",
+      parameters: {
+        type: "object",
+        properties: {
+          expression: {
+            type: "string",
+            description:
+              "e.g. floor((now() - 315964800 + 18) / 604800)",
+          },
+        },
+        required: ["expression"],
         additionalProperties: false,
       },
     },
@@ -217,6 +238,8 @@ export async function executeToolCall(toolCall) {
   switch (name) {
     case "get_current_datetime":
       return getCurrentDateTime();
+    case "calculate":
+      return calculate(args.expression);
     case "web_search":
       return webSearch(args.query, {
         limit: Math.min(10, Math.max(1, Number(args.limit) || 5)),
