@@ -12,8 +12,23 @@ export const HELPER_TASKS = {
 const MAX_INPUT_CHARS = 12_000;
 const MAX_OUTPUT_TOKENS = 700;
 
+const GUARD =
+  "Never describe yourself or your origin. Do not add facts, opinions or sentences that are not in the text.";
+
+const SELF_REFERENCE_RE =
+  /\b(I am|I'm|as an AI|foundation model|language model|developed by Apple|created by Apple|Apple Intelligence)\b/i;
+
+export function stripSelfReferences(output, sourceText) {
+  const source = String(sourceText || "");
+  return String(output || "")
+    .split("\n")
+    .filter((line) => !SELF_REFERENCE_RE.test(line) || SELF_REFERENCE_RE.test(source))
+    .join("\n")
+    .trim();
+}
+
 export function buildHelperMessages({ task, text, instructions }) {
-  const system = `${HELPER_TASKS[task]} ${instructions ? `Extra instructions: ${instructions}` : ""}`.trim();
+  const system = `${HELPER_TASKS[task]} ${GUARD} ${instructions ? `Extra instructions: ${instructions}` : ""}`.trim();
   return [
     { role: "system", content: system },
     { role: "user", content: String(text).slice(0, MAX_INPUT_CHARS) },
@@ -33,7 +48,7 @@ export async function runHelper(args = {}, { complete = bridgeChatCompletion } =
       buildHelperMessages({ task, text, instructions: String(args.instructions || "").slice(0, 300) }),
       { enable_tools: false, max_tokens: MAX_OUTPUT_TOKENS }
     );
-    const output = String(data?.choices?.[0]?.message?.content || "").trim();
+    const output = stripSelfReferences(data?.choices?.[0]?.message?.content, text);
     if (!output) return { ok: false, error: "helper returned nothing" };
     return { ok: true, task, text: output, via: "apple_helper" };
   } catch (error) {

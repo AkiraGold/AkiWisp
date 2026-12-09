@@ -78,7 +78,8 @@
     "test:memory-dupes": "bun scripts/test-memory-dupes.mjs",
     "test:calculate": "bun scripts/test-calculate.mjs",
     "test:helper": "bun scripts/test-helper.mjs",
-    "test:helper-routing": "bun scripts/test-helper-routing.mjs"
+    "test:helper-routing": "bun scripts/test-helper-routing.mjs",
+    "test:helper-guard": "node scripts/test-helper-guard.mjs"
   },
   "browserslist": {
     "production": [
