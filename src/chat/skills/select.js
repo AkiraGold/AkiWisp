@@ -87,7 +87,3 @@ export function looksLikePlaceOrNav(userText) {
     text
   );
 }
-
-export function hasPlaceNavFence(text) {
-  return /```(?:nav|places?|map)\b/i.test(String(text || ""));
-}

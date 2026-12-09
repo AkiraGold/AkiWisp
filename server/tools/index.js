@@ -2,6 +2,7 @@ import { getCurrentDateTime } from "../datetime.js";
 import { geocodePlace, searchPlaces } from "../geocode.js";
 import { browsePage } from "./browse.js";
 import { fetchUrl } from "./fetchPage.js";
+import { applyFocus } from "./focus.js";
 import {
   executeShowNav,
   executeShowPlaces,
@@ -14,7 +15,7 @@ export const TOOL_DEFINITIONS = [
     function: {
       name: "get_current_datetime",
       description:
-        "Get the authoritative current date and time from the server clock.",
+        "Get the authoritative current date, time, timezone and unix timestamp from the server clock. Never answer \"now\"/\"today\" or the current unix time from memory.",
       parameters: {
         type: "object",
         properties: {},
@@ -165,6 +166,11 @@ export const TOOL_DEFINITIONS = [
         type: "object",
         properties: {
           url: { type: "string", description: "http(s) URL to fetch" },
+          focus: {
+            type: "string",
+            description:
+              "Optional: the exact values/terms you are looking for (e.g. a number or date). Returns only the passages mentioning them instead of the page start.",
+          },
         },
         required: ["url"],
         additionalProperties: false,
@@ -181,6 +187,11 @@ export const TOOL_DEFINITIONS = [
         type: "object",
         properties: {
           url: { type: "string", description: "http(s) URL to browse" },
+          focus: {
+            type: "string",
+            description:
+              "Optional: the exact values/terms you are looking for (e.g. a number or date). Returns only the passages mentioning them instead of the page start.",
+          },
         },
         required: ["url"],
         additionalProperties: false,
@@ -236,9 +247,9 @@ export async function executeToolCall(toolCall) {
     case "show_places":
       return executeShowPlaces(args);
     case "fetch_url":
-      return fetchUrl(args.url);
+      return applyFocus(await fetchUrl(args.url), args.focus);
     case "browse_page":
-      return browsePage(args.url);
+      return applyFocus(await browsePage(args.url), args.focus);
     default:
       return { error: `Unknown tool: ${name}` };
   }

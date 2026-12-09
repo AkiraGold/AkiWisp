@@ -72,7 +72,9 @@
     "test:pack-live": "bun scripts/test-pack-live.mjs",
     "test:parts": "bun scripts/test-message-parts.mjs",
     "test:discovery": "bun scripts/test-model-discovery.mjs",
-    "test:private-ip": "bun scripts/test-private-ip.mjs"
+    "test:private-ip": "bun scripts/test-private-ip.mjs",
+    "test:history-fences": "bun scripts/test-history-fences.mjs",
+    "test:focus": "bun scripts/test-focus-text.mjs"
   },
   "browserslist": {
     "production": [

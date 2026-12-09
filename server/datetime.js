@@ -24,6 +24,7 @@ export function getCurrentDateTime() {
 
   return {
     iso: now.toISOString(),
+    unix: Math.floor(now.getTime() / 1000),
     timeZone,
     local,
   };

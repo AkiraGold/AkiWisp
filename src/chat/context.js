@@ -3,11 +3,7 @@ import { estimateTokens, formatCompressedSummary } from "./compress";
 import { normalizePreview, retrieveRelevantMemory } from "./memory";
 import { contextLimitsFor } from "./modelLimits";
 import { composeSystemPrompt } from "./skills/index";
-import {
-  hasPlaceNavFence,
-  looksLikePlaceOrNav,
-  selectSkills,
-} from "./skills/select";
+import { looksLikePlaceOrNav, selectSkills } from "./skills/select";
 import { isContextMessage } from "./validateFences";
 
 function isConversationMessage(message) {
@@ -53,11 +49,37 @@ function clipAssistantFences(content, maxFenceChars) {
   });
 }
 
-function stripPlaceFences(content) {
-  return String(content || "")
-    .replace(/```(?:places|place|map|nav)\n?[\s\S]*?```/gi, "[prior map/places output omitted]")
+const UI_FENCE_RE = /```(places?|map|nav)\n?([\s\S]*?)```/gi;
+
+function describeStop(stop) {
+  const name = String(stop?.name || stop?.label || "").trim();
+  const address = String(stop?.address || stop?.query || "").trim();
+  if (name && address && address !== name) return `${name} (${address})`;
+  return name || address;
+}
+
+/** Replace nav/places/map fences with plain text; models copy raw fences into unrelated replies. */
+function replaceUiFences(content) {
+  const shown = [];
+  const prose = String(content || "")
+    .replace(UI_FENCE_RE, (_block, lang, body) => {
+      try {
+        const data = JSON.parse(body);
+        const items = String(lang).toLowerCase() === "nav" ? data.stops : data.places;
+        for (const item of Array.isArray(items) ? items : []) {
+          const text = describeStop(item);
+          if (text && !shown.includes(text)) shown.push(text);
+        }
+      } catch {
+        /* unparseable card: drop it */
+      }
+      return "";
+    })
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+  if (!shown.length) return prose;
+  const note = `[Shown to the user: ${shown.join("; ")}]`;
+  return prose ? `${prose}\n\n${note}` : note;
 }
 
 export function buildHistorySummary(messages) {
@@ -182,13 +204,6 @@ export function buildApiMessages(chat, nextUserMessage) {
     omitted.push(...recent.slice(0, beforeFit - selected.length));
   }
 
-  const keepPlaceFences =
-    placesSkill ||
-    selected.some(
-      (message) =>
-        message.role === "assistant" && hasPlaceNavFence(message.content)
-    );
-
   const messages = [{ role: "system", content: systemWithMemoryPolicy }];
   for (const block of memoryMessages) {
     messages.push({ role: "assistant", content: block });
@@ -196,8 +211,8 @@ export function buildApiMessages(chat, nextUserMessage) {
   messages.push(
     ...selected.map(({ role, content }) => {
       let next = content;
-      if (role === "assistant" && !keepPlaceFences) {
-        next = stripPlaceFences(next);
+      if (role === "assistant") {
+        next = replaceUiFences(next);
       }
       if (role === "assistant" && maxFenceChars) {
         next = clipAssistantFences(next, maxFenceChars);
