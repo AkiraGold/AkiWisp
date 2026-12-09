@@ -3,7 +3,7 @@ import FoundationModels
 
 struct GetCurrentDatetimeTool: Tool {
   let name = "get_current_datetime"
-  let description = "Current date, time and timezone. Always call it for any question about today, now, the date, the day or the time - earlier answers in the chat are stale, never reuse them."
+  let description = "The current moment only: now/today's date, time, timezone and current unix timestamp. Not for converting other dates or timestamps."
 
   @Generable
   struct Arguments: Sendable {}
@@ -84,13 +84,14 @@ struct FetchUrlTool: Tool {
   struct Arguments: Sendable {
     @Guide(description: "http(s) URL")
     var url: String
+    @Guide(description: "Optional: exact values/terms you are looking for, e.g. a number or date; returns only matching passages")
+    var focus: String?
   }
 
   func call(arguments: Arguments) async throws -> String {
-    try await ToolRuntime.execute(
-      name: name,
-      arguments: ["url": arguments.url]
-    )
+    var args: [String: Any] = ["url": arguments.url]
+    if let focus = arguments.focus, !focus.isEmpty { args["focus"] = focus }
+    return try await ToolRuntime.execute(name: name, arguments: args)
   }
 }
 
@@ -102,13 +103,14 @@ struct BrowsePageTool: Tool {
   struct Arguments: Sendable {
     @Guide(description: "http(s) URL")
     var url: String
+    @Guide(description: "Optional: exact values/terms you are looking for, e.g. a number or date; returns only matching passages")
+    var focus: String?
   }
 
   func call(arguments: Arguments) async throws -> String {
-    try await ToolRuntime.execute(
-      name: name,
-      arguments: ["url": arguments.url]
-    )
+    var args: [String: Any] = ["url": arguments.url]
+    if let focus = arguments.focus, !focus.isEmpty { args["focus"] = focus }
+    return try await ToolRuntime.execute(name: name, arguments: args)
   }
 }
 
@@ -198,8 +200,9 @@ enum AkiTools {
 
   static let instructionBlurb = """
   You are a helpful assistant. Answer only the user's latest message; earlier turns are context, never text to repeat.
+  Greetings, thanks and small talk need no tool. Never guess numbers, dates, prices or facts you cannot know for sure.
   Time-dependent answers go stale: always call the tool again instead of reusing an earlier answer.
-  Greetings, thanks and small talk need no tool. Call a tool only when the latest message asks for something you cannot know: current date/time, live facts, places, or directions.
+  For conversions, calculations or live facts: web_search, then fetch_url a result page that contains the answer (converter pages that take the value in the URL work well), passing the exact value you need as focus, and answer from the returned text. If a page lacks the answer, try another result.
   Directions: geocode_place, then show_nav. Place listings: search_places, then show_places.
   Cards and maps are drawn by the app from show_nav/show_places - never write links, JSON or code blocks for them.
   After a tool returns, answer the question asked in one or two natural sentences using the tool's data. After show_nav just confirm the destination briefly (no steps, distances or times).

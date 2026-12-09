@@ -69,6 +69,8 @@ enum ToolRuntime {
     return text
   }
 
+  static let maxCallsPerTurn = 6
+
   static func execute(name: String, arguments: [String: Any]) async throws -> String {
     let argumentsJSON: String = {
       guard
@@ -79,6 +81,15 @@ enum ToolRuntime {
       }
       return text
     }()
+
+    if let previous = invocations.first(where: {
+      $0.name == name && $0.argumentsJSON == argumentsJSON
+    }) {
+      return previous.result
+    }
+    if invocations.count >= maxCallsPerTurn {
+      return #"{"error":"tool_limit_reached","note":"Stop calling tools and answer from the results you already have."}"#
+    }
 
     guard let url = URL(string: "\(apiBase)/api/bridge/tools") else {
       let err = #"{"error":"bad_api_url"}"#
