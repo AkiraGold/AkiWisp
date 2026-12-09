@@ -64,6 +64,13 @@
       "when": 1797200000000,
       "tag": "0008_drop_quota_rate_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797300000000,
+      "tag": "0009_user_settings",
+      "breakpoints": true
     }
   ]
 }

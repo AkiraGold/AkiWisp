@@ -3,7 +3,11 @@ import { estimateTokens, formatCompressedSummary } from "./compress";
 import { normalizePreview, retrieveRelevantMemory } from "./memory";
 import { contextLimitsFor } from "./modelLimits";
 import { composeSystemPrompt } from "./skills/index";
-import { selectSkills } from "./skills/select";
+import {
+  hasPlaceNavFence,
+  looksLikePlaceOrNav,
+  selectSkills,
+} from "./skills/select";
 import { isContextMessage } from "./validateFences";
 
 function isConversationMessage(message) {
@@ -83,7 +87,9 @@ export function buildApiMessages(chat, nextUserMessage) {
     modelId,
     messages: chat.messages,
   });
-  const systemMessage = composeSystemPrompt(skillIds);
+  const systemMessage = composeSystemPrompt(skillIds, {
+    compact: modelId === "local_siri",
+  });
 
   const conversation = [
     ...chat.messages.filter(isConversationMessage),
@@ -113,7 +119,7 @@ export function buildApiMessages(chat, nextUserMessage) {
   let summary = compressed || fallbackSummary;
   let usedCompressedSummary = Boolean(compressed);
   const freshLookup = shouldPreferFreshLookup(nextUserMessage.content);
-  const placesSkill = skillIds.includes("places") || skillIds.includes("nav");
+  const placesSkill = looksLikePlaceOrNav(nextUserMessage.content);
   // Place/nav lookups must not reuse prior "not found" memory — it blocks tools on small models.
   const currentChatOnly = freshLookup || placesSkill;
   let recall = retrieveRelevantMemory(nextUserMessage.content, {
@@ -177,7 +183,11 @@ export function buildApiMessages(chat, nextUserMessage) {
   }
 
   const keepPlaceFences =
-    skillIds.includes("places") || skillIds.includes("nav");
+    placesSkill ||
+    selected.some(
+      (message) =>
+        message.role === "assistant" && hasPlaceNavFence(message.content)
+    );
 
   const messages = [{ role: "system", content: systemWithMemoryPolicy }];
   for (const block of memoryMessages) {

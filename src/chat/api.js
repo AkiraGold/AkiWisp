@@ -59,7 +59,15 @@ export function fetchModels() {
   return api("/api/models").then((data) => ({
     models: data.models || [],
     defaultModelId: data.defaultModelId || null,
+    memoryModelId: data.memoryModelId || null,
   }));
+}
+
+export function putMemoryModel(modelId) {
+  return api("/api/settings/memory-model", {
+    method: "PUT",
+    body: { modelId },
+  }).then((data) => data.memoryModelId || null);
 }
 
 export function fetchGeocode(query) {

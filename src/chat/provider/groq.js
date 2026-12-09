@@ -1,4 +1,3 @@
-import { MODEL } from "../constants";
 import { apiAuthHeaders } from "../accessToken";
 import { toolPartsFromTrace, toolPartsFromToolsUsed } from "../parts";
 
@@ -46,6 +45,9 @@ async function postChat(
   extras = {},
   { signal, model } = {}
 ) {
+  const modelId = String(model || "").trim();
+  if (!modelId) throw new Error("Pick a model before sending.");
+
   const response = await fetch(API_URL, {
     method: "POST",
     credentials: "include",
@@ -58,7 +60,7 @@ async function postChat(
           : "",
     },
     body: JSON.stringify({
-      model: model || MODEL,
+      model: modelId,
       messages,
       enable_tools: false,
       ...extras,
@@ -90,6 +92,9 @@ export async function streamChatCompletion(
   messages,
   { signal, onDelta, onParts, model } = {}
 ) {
+  const modelId = String(model || "").trim();
+  if (!modelId) throw new Error("Pick a model before sending.");
+
   let response;
   try {
     response = await fetch(API_URL, {
@@ -104,7 +109,7 @@ export async function streamChatCompletion(
             : "",
       },
       body: JSON.stringify({
-        model: model || MODEL,
+        model: modelId,
         messages,
         stream: true,
         enable_tools: true,

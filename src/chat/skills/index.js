@@ -1,4 +1,4 @@
-import { CORE_PROMPT } from "./core";
+import { CORE_PROMPT, CORE_PROMPT_COMPACT } from "./core";
 import { formsSkill } from "./forms";
 import { navSkill } from "./nav";
 import { placesSkill } from "./places";
@@ -14,13 +14,14 @@ export const SKILL_PACKS = [
   vizSkill,
 ];
 
-export { CORE_PROMPT };
+export { CORE_PROMPT, CORE_PROMPT_COMPACT };
 
-export function composeSystemPrompt(skillIds = []) {
+export function composeSystemPrompt(skillIds = [], { compact = false } = {}) {
+  const core = compact ? CORE_PROMPT_COMPACT : CORE_PROMPT;
   const wanted = new Set(skillIds);
-  const bodies = SKILL_PACKS.filter((pack) => wanted.has(pack.id)).map(
-    (pack) => pack.body
-  );
-  if (!bodies.length) return CORE_PROMPT;
-  return `${CORE_PROMPT}\n\n${bodies.join("\n\n")}`;
+  const bodies = SKILL_PACKS.filter(
+    (pack) => wanted.has(pack.id) && String(pack.body || "").trim()
+  ).map((pack) => pack.body);
+  if (!bodies.length) return core;
+  return `${core}\n\n${bodies.join("\n\n")}`;
 }

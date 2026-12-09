@@ -1,4 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import { Eraser, Pencil, Trash2 } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import ChatModelSelect from "./ChatModelSelect";
+import {
+  downloadBridgeBinary,
+  fetchBridgeStatus,
+} from "./chat/api";
 import { useChatSession } from "./chat/useChatSession";
 import {
   loadSidebarWidth,
@@ -169,155 +175,6 @@ function Composer({
   );
 }
 
-function groupModelsForPicker(models) {
-  const groups = [];
-  const indexByName = new Map();
-  for (const model of models) {
-    const name = model.group || model.provider || "Models";
-    let entry = indexByName.get(name);
-    if (!entry) {
-      entry = { name, models: [] };
-      indexByName.set(name, entry);
-      groups.push(entry);
-    }
-    entry.models.push(model);
-  }
-  return groups;
-}
-
-function modelMatches(model, terms) {
-  if (!terms.length) return true;
-  const hay = `${model.label || ""} ${model.id} ${model.group || ""} ${model.provider || ""}`.toLowerCase();
-  return terms.every((t) => hay.includes(t));
-}
-
-function ChatModelSelect({ models, value, onChange, disabled }) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const rootRef = useRef(null);
-  const searchRef = useRef(null);
-  const active = models.find((m) => m.id === value) || models[0];
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const filtered = models.filter((m) => modelMatches(m, terms));
-  const groups = groupModelsForPicker(filtered);
-  const showSearch = models.length > 6;
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDoc = (e) => {
-      if (!rootRef.current?.contains(e.target)) setOpen(false);
-    };
-    const onKey = (e) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (open && showSearch) {
-      searchRef.current?.focus();
-    }
-  }, [open, showSearch]);
-
-  return (
-    <div ref={rootRef} className="relative max-w-[16rem]">
-      <button
-        type="button"
-        disabled={disabled}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label="Chat model"
-        onClick={() => {
-          setOpen((v) => !v);
-          setQuery("");
-        }}
-        className="flex w-full max-w-[16rem] items-center gap-1.5 rounded-md border border-border/80 bg-card px-2 py-1 text-left text-xs text-foreground disabled:opacity-50"
-      >
-        <span className="min-w-0 flex-1 truncate">
-          {active?.label || "Select model"}
-        </span>
-        <svg
-          viewBox="0 0 12 12"
-          aria-hidden="true"
-          className={`size-3 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
-        >
-          <path
-            d="M3 4.5 6 7.5 9 4.5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
-      {open ? (
-        <div className="absolute bottom-full left-0 z-40 mb-1 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-md border border-border bg-card shadow-lg">
-          {showSearch ? (
-            <div className="border-b border-border/70 p-1.5">
-              <Input
-                ref={searchRef}
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={`Search ${models.length} models`}
-                className="h-8 text-xs"
-              />
-            </div>
-          ) : null}
-          <ul
-            role="listbox"
-            className="max-h-56 overflow-y-auto py-1 text-xs"
-          >
-            {filtered.length === 0 ? (
-              <li className="px-2.5 py-2 text-muted-foreground">No matches</li>
-            ) : (
-              groups.map((group) => (
-                <li key={group.name}>
-                  {groups.length > 1 ? (
-                    <div className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                      {group.name}
-                    </div>
-                  ) : null}
-                  <ul>
-                    {group.models.map((model) => {
-                      const selected = model.id === (value || active?.id);
-                      return (
-                        <li key={model.id}>
-                          <button
-                            type="button"
-                            role="option"
-                            aria-selected={selected}
-                            className={`flex w-full px-2.5 py-1.5 text-left hover:bg-muted ${
-                              selected ? "bg-muted/70 font-medium" : ""
-                            }`}
-                            onClick={() => {
-                              onChange(model.id);
-                              setOpen(false);
-                              setQuery("");
-                            }}
-                          >
-                            <span className="truncate">{model.label}</span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </li>
-              ))
-            )}
-          </ul>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 function ComposerControls({
   models,
   activeModelId,
@@ -337,6 +194,7 @@ function ComposerControls({
           value={activeModelId || ""}
           onChange={onModelChange}
           disabled={modelDisabled}
+          menuPosition="up"
         />
       ) : null}
       <label
@@ -362,6 +220,9 @@ const ChatApp = ({
   const {
     chats,
     models,
+    memoryModelId,
+    memoryModelAvailable,
+    setMemoryModel,
     ready,
     bootError,
     activeChat,
@@ -401,8 +262,33 @@ const ChatApp = ({
   const [isNarrow, setIsNarrow] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
   const [artifact, setArtifact] = useState(null);
+  const [bridgeUpdate, setBridgeUpdate] = useState(null);
+  const [bridgeDownloadBusy, setBridgeDownloadBusy] = useState(false);
   const messagesEndRef = useRef(null);
   const renameInputRef = useRef(null);
+
+  const refreshBridgeUpdate = useCallback(async () => {
+    try {
+      const bridge = await fetchBridgeStatus();
+      if (bridge?.updateAvailable && bridge.packagedVersion) {
+        setBridgeUpdate({
+          running: bridge.runningVersion || "?",
+          packaged: bridge.packagedVersion,
+        });
+      } else {
+        setBridgeUpdate(null);
+      }
+    } catch {
+      setBridgeUpdate(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return undefined;
+    refreshBridgeUpdate();
+    const timer = setInterval(refreshBridgeUpdate, 60_000);
+    return () => clearInterval(timer);
+  }, [ready, refreshBridgeUpdate]);
 
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 767px)");
@@ -487,10 +373,12 @@ const ChatApp = ({
   const handleSelectChat = (id) => {
     selectChat(id);
     setDrawerOpen(false);
+    setKeysOpen(false);
   };
   const handleNewChat = () => {
     createNewChat();
     setDrawerOpen(false);
+    setKeysOpen(false);
   };
 
   const controls = (className) => (
@@ -615,33 +503,33 @@ const ChatApp = ({
                     </button>
                     <button
                       type="button"
-                      className="shrink-0 rounded-md px-1.5 py-1 text-xs opacity-0 group-hover:opacity-100 hover:bg-black/15"
+                      className="flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 group-hover:opacity-100 hover:bg-black/15"
                       onClick={(e) => startRename(chat, e)}
                       disabled={isSending}
                       aria-label={`Rename ${chat.title}`}
                       title="Rename"
                     >
-                      ✎
+                      <Pencil className="size-3.5" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
-                      className="shrink-0 rounded-md px-1.5 py-1 text-xs opacity-0 group-hover:opacity-100 hover:bg-black/15"
+                      className="flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 group-hover:opacity-100 hover:bg-black/15"
                       onClick={(e) => clearChatMemory(chat.id, e)}
                       disabled={isSending}
                       aria-label={`Forget memory for ${chat.title}`}
-                      title="Forget Memory"
+                      title="Forget memory"
                     >
-                      ⌫
+                      <Eraser className="size-3.5" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
-                      className="mr-1 shrink-0 rounded-md px-1.5 py-1 text-xs opacity-0 group-hover:opacity-100 hover:bg-black/15"
+                      className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 group-hover:opacity-100 hover:bg-destructive/15 hover:text-destructive"
                       onClick={(e) => deleteChat(chat.id, e)}
                       disabled={isSending}
                       aria-label={`Delete ${chat.title}`}
                       title="Delete"
                     >
-                      ×
+                      <Trash2 className="size-3.5" aria-hidden="true" />
                     </button>
                   </>
                 )}
@@ -768,6 +656,39 @@ const ChatApp = ({
               </button>
               {" "}
               (OpenAI-compatible, Anthropic, or Apple bridge).
+            </div>
+          ) : null}
+
+          {bridgeUpdate ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/70 bg-mark/10 px-3 py-2 text-xs text-foreground sm:px-5">
+              <span>
+                Apple Bridge update: v{bridgeUpdate.running} → v
+                {bridgeUpdate.packaged}
+              </span>
+              <button
+                type="button"
+                className="font-semibold text-mark underline-offset-2 hover:underline disabled:opacity-50"
+                disabled={bridgeDownloadBusy}
+                onClick={async () => {
+                  setBridgeDownloadBusy(true);
+                  try {
+                    await downloadBridgeBinary();
+                  } catch (error) {
+                    console.error("Bridge download failed:", error);
+                  } finally {
+                    setBridgeDownloadBusy(false);
+                  }
+                }}
+              >
+                {bridgeDownloadBusy ? "Downloading…" : "Download"}
+              </button>
+              <button
+                type="button"
+                className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                onClick={() => setKeysOpen(true)}
+              >
+                Settings
+              </button>
             </div>
           ) : null}
 
@@ -1107,9 +1028,14 @@ const ChatApp = ({
         <KeysSettings
           open={keysOpen}
           onClose={() => setKeysOpen(false)}
+          models={models}
+          memoryModelId={memoryModelId}
+          memoryModelAvailable={memoryModelAvailable}
+          onMemoryModelChange={setMemoryModel}
           onSaved={async () => {
             try {
               await refreshModels();
+              await refreshBridgeUpdate();
             } catch (error) {
               console.error("Failed to refresh models after key save:", error);
             }

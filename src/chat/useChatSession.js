@@ -5,8 +5,8 @@ import {
   fetchModels,
   importLocalData,
   putChats,
+  putMemoryModel,
 } from "./api";
-import { MODEL } from "./constants";
 import { getCompressionPlan } from "./compress";
 import { buildApiMessages } from "./context";
 import {
@@ -78,7 +78,8 @@ function emptyMemory() {
 export function useChatSession() {
   const [chats, setChats] = useState([]);
   const [models, setModels] = useState([]);
-  const [defaultModelId, setDefaultModelId] = useState(MODEL);
+  const [defaultModelId, setDefaultModelId] = useState(null);
+  const [memoryModelId, setMemoryModelIdState] = useState(null);
   const [ready, setReady] = useState(false);
   const [bootError, setBootError] = useState(null);
   const [activeChat, setActiveChat] = useState(() => chatIdFromPath());
@@ -95,13 +96,40 @@ export function useChatSession() {
   chatsRef.current = chats;
   const defaultModelIdRef = useRef(defaultModelId);
   defaultModelIdRef.current = defaultModelId;
+  const modelsRef = useRef(models);
+  modelsRef.current = models;
+  const memoryModelIdRef = useRef(memoryModelId);
+  memoryModelIdRef.current = memoryModelId;
   // Only persist after a successful hydrate — empty boot must never wipe Postgres.
   const canPersistRef = useRef(false);
 
   const resolveModelId = useCallback(
-    (chat) => chat?.modelId || defaultModelIdRef.current || MODEL,
+    (chat) => chat?.modelId || defaultModelIdRef.current || null,
     []
   );
+
+  // Used for background title/summary calls — falls back to the chat's own
+  // model if unset or no longer enabled (key removed, model disabled, ...).
+  const resolveMemoryModelId = useCallback(
+    (chat) => {
+      const chosen = memoryModelIdRef.current;
+      if (chosen && modelsRef.current.some((model) => model.id === chosen)) {
+        return chosen;
+      }
+      return resolveModelId(chat);
+    },
+    [resolveModelId]
+  );
+
+  const memoryModelAvailable =
+    !memoryModelId || models.some((model) => model.id === memoryModelId);
+
+  const setMemoryModel = useCallback(async (modelId) => {
+    const next = String(modelId || "").trim() || null;
+    const saved = await putMemoryModel(next);
+    setMemoryModelIdState(saved);
+    return saved;
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -118,12 +146,15 @@ export function useChatSession() {
           clearLegacyLocalData();
         }
 
-        const [{ models: nextModels, defaultModelId: catalogDefault }, rawChats] =
-          await Promise.all([fetchModels(), fetchChats()]);
+        const [
+          { models: nextModels, defaultModelId: catalogDefault, memoryModelId: nextMemoryModelId },
+          rawChats,
+        ] = await Promise.all([fetchModels(), fetchChats()]);
         const fallbackDefault =
           catalogDefault ||
           nextModels.find((model) => model.default)?.id ||
-          MODEL;
+          nextModels[0]?.id ||
+          null;
 
         let nextChats = rawChats
           .map(normalizeChat)
@@ -144,6 +175,7 @@ export function useChatSession() {
         if (cancelled) return;
         setModels(nextModels);
         setDefaultModelId(fallbackDefault);
+        setMemoryModelIdState(nextMemoryModelId);
         setChats(nextChats);
         const fromUrl = chatIdFromPath();
         if (fromUrl != null && nextChats.some((chat) => chat.id === fromUrl)) {
@@ -216,7 +248,7 @@ export function useChatSession() {
   const createNewChat = useCallback(() => {
     if (isSending) return;
     const newChat = createChat(chatsRef.current.length, {
-      modelId: defaultModelIdRef.current || MODEL,
+      modelId: defaultModelIdRef.current || null,
     });
     setChats((prev) => [...prev, newChat]);
     setActiveChat(newChat.id);
@@ -324,7 +356,7 @@ export function useChatSession() {
       const compressed = await compressConversationContext({
         previousSummary: compressionPlan.previousSummary,
         messages: compressionPlan.pending,
-        model: resolveModelId(chatAfterReply),
+        model: resolveMemoryModelId(chatAfterReply),
       });
       if (!compressed.summary) return;
 
@@ -356,7 +388,7 @@ export function useChatSession() {
           : prev
       );
     },
-    [resolveModelId]
+    [resolveMemoryModelId]
   );
 
   const runAssistantStream = useCallback(
@@ -665,12 +697,14 @@ export function useChatSession() {
       const currentChat = chatsRef.current.find((chat) => chat.id === activeChat);
       if (!currentChat) return;
 
+      const model = resolveModelId(currentChat);
+      if (!model) return;
+
       const userMessage = createMessage("user", trimmed);
       const nextMessages = [...currentChat.messages, userMessage];
       const isFirstUserMessage =
         currentChat.messages.filter((m) => m.role !== "system").length === 0;
       const chatId = activeChat;
-      const model = resolveModelId(currentChat);
       const request = buildApiMessages(currentChat, userMessage);
       const assistantMessage = createMessage("assistant", "", {
         streaming: true,
@@ -700,7 +734,7 @@ export function useChatSession() {
       );
 
       const titlePromise = isFirstUserMessage
-        ? generateChatTitle(trimmed, { model })
+        ? generateChatTitle(trimmed, { model: resolveMemoryModelId(currentChat) })
         : Promise.resolve(null);
 
       await runAssistantStream({
@@ -714,7 +748,7 @@ export function useChatSession() {
         titlePromise,
       });
     },
-    [activeChat, isSending, resolveModelId, runAssistantStream]
+    [activeChat, isSending, resolveModelId, resolveMemoryModelId, runAssistantStream]
   );
 
   const regenerateLastReply = useCallback(async () => {
@@ -722,6 +756,7 @@ export function useChatSession() {
 
     const currentChat = chatsRef.current.find((chat) => chat.id === activeChat);
     if (!currentChat) return;
+    if (!resolveModelId(currentChat)) return;
 
     const conversation = currentChat.messages.filter(
       (message) => message.role !== "system"
@@ -790,14 +825,19 @@ export function useChatSession() {
     !activeMessages[activeMessages.length - 1]?.streaming;
 
   const refreshModels = useCallback(async () => {
-    const { models: nextModels, defaultModelId: catalogDefault } =
-      await fetchModels();
+    const {
+      models: nextModels,
+      defaultModelId: catalogDefault,
+      memoryModelId: nextMemoryModelId,
+    } = await fetchModels();
     const fallbackDefault =
       catalogDefault ||
       nextModels.find((model) => model.default)?.id ||
-      MODEL;
+      nextModels[0]?.id ||
+      null;
     setModels(nextModels);
     setDefaultModelId(fallbackDefault);
+    setMemoryModelIdState(nextMemoryModelId);
     return nextModels;
   }, []);
 
@@ -805,6 +845,9 @@ export function useChatSession() {
     chats,
     models,
     defaultModelId,
+    memoryModelId,
+    memoryModelAvailable,
+    setMemoryModel,
     ready,
     bootError,
     activeChat,

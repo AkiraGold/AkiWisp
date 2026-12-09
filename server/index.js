@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { auth, getSessionUserId } from "./auth.js";
-import { runWithUserId } from "./authContext.js";
+import { runWithRequestContext, runWithUserId } from "./authContext.js";
 import {
   countChats,
   deleteChat,
@@ -29,10 +29,7 @@ import {
 import { getCurrentDateTime } from "./datetime.js";
 import { geocodePlace } from "./geocode.js";
 import { ANTHROPIC_PROVIDER } from "./models/anthropicCatalog.js";
-import {
-  GROQ_PROVIDER,
-  getDefaultGroqModelId,
-} from "./models/groqCatalog.js";
+import { GROQ_PROVIDER } from "./models/groqCatalog.js";
 import { isAllowedWebOrigin } from "./lanOrigin.js";
 import {
   apiAccessToken,
@@ -58,6 +55,7 @@ import {
   setStoredProviderKeys,
 } from "./secretsStore.js";
 import { executeToolCall } from "./tools/index.js";
+import { getMemoryModelId, setMemoryModelId } from "./userSettings.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE_DIST_DIR = path.join(__dirname, "../bridge/dist");
@@ -109,6 +107,7 @@ app.use(
     allowHeaders: [
       "Content-Type",
       "Authorization",
+      "Accept-Language",
       "X-AkiWisp-Api-Token",
       "X-AkiWisp-Bridge-Token",
     ],
@@ -122,6 +121,7 @@ app.use("/api/*", async (c, next) => {
   const isAuth = path === "/api/auth" || path.startsWith("/api/auth/");
   const isHealth = path === "/api/health";
   const isBridgeTools = path === "/api/bridge/tools";
+  const acceptLanguage = c.req.header("accept-language") || "";
 
   const blocked = assertLocalApiRequest(c, {
     requireJson:
@@ -130,8 +130,12 @@ app.use("/api/*", async (c, next) => {
   });
   if (blocked) return blocked;
 
-  if (isAuth || isHealth || isBridgeTools) {
-    return next();
+  if (isAuth || isHealth) {
+    return runWithRequestContext({ acceptLanguage }, () => next());
+  }
+
+  if (isBridgeTools) {
+    return runWithRequestContext({ acceptLanguage }, () => next());
   }
 
   const userId = await getSessionUserId(c.req.raw.headers);
@@ -139,7 +143,7 @@ app.use("/api/*", async (c, next) => {
     return c.json({ error: { message: "Sign in required" } }, 401);
   }
   c.set("userId", userId);
-  return runWithUserId(userId, () => next());
+  return runWithRequestContext({ userId, acceptLanguage }, () => next());
 });
 
 app.on(["POST", "GET"], "/api/auth/*", (c) => auth.handler(c.req.raw));
@@ -152,11 +156,32 @@ app.get("/api/health", (c) =>
 );
 
 app.get("/api/models", async (c) => {
-  const models = await listEnabledModels(c.get("userId"));
+  const userId = c.get("userId");
+  const models = await listEnabledModels(userId);
+  const memoryModelId = await getMemoryModelId(userId);
   return c.json({
     models,
-    defaultModelId: getDefaultGroqModelId(),
+    defaultModelId:
+      models.find((model) => model.default)?.id || models[0]?.id || null,
+    memoryModelId,
   });
+});
+
+app.put("/api/settings/memory-model", async (c) => {
+  const userId = c.get("userId");
+  const body = await c.req.json().catch(() => ({}));
+  if (!Object.prototype.hasOwnProperty.call(body, "modelId")) {
+    return c.json({ error: { message: "Provide modelId (string or null)" } }, 400);
+  }
+  const requested = String(body.modelId || "").trim() || null;
+  if (requested) {
+    const models = await listEnabledModels(userId);
+    if (!models.some((model) => model.id === requested)) {
+      return c.json({ error: { message: `Model not enabled: ${requested}` } }, 400);
+    }
+  }
+  const memoryModelId = await setMemoryModelId(userId, requested);
+  return c.json({ memoryModelId });
 });
 
 app.get("/api/settings/keys", async (c) => {

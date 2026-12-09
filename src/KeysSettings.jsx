@@ -20,6 +20,7 @@ import {
 import { authClient } from "./chat/authClient";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import ChatModelSelect from "./ChatModelSelect";
 import ModelPicker from "./ModelPicker";
 
 const OPENAI_PRESETS = [
@@ -76,7 +77,15 @@ async function loadPasskeys() {
   return Array.isArray(data) ? data : [];
 }
 
-export default function KeysSettings({ open, onClose, onSaved }) {
+export default function KeysSettings({
+  open,
+  onClose,
+  onSaved,
+  models: enabledModels = [],
+  memoryModelId = null,
+  memoryModelAvailable = true,
+  onMemoryModelChange = null,
+}) {
   const showAccessCode = needsNetworkAccessCode();
   const [screen, setScreen] = useState("list");
   const [status, setStatus] = useState(null);
@@ -476,6 +485,15 @@ export default function KeysSettings({ open, onClose, onSaved }) {
     }
   };
 
+  const handleMemoryModelChange = async (id) => {
+    setError(null);
+    try {
+      await onMemoryModelChange?.(id || null);
+    } catch (err) {
+      setError(err.message || String(err));
+    }
+  };
+
   const clearBridgeToken = async () => {
     setBusy(true);
     setError(null);
@@ -722,6 +740,33 @@ export default function KeysSettings({ open, onClose, onSaved }) {
               >
                 Add provider
               </Button>
+
+              {enabledModels.length > 0 ? (
+                <div className="space-y-1.5 rounded-lg border border-border/70 px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-medium">Memory model</p>
+                      <p className="text-xs text-muted-foreground">
+                        Used for chat titles and conversation summaries.
+                      </p>
+                    </div>
+                    <ChatModelSelect
+                      models={[
+                        { id: "", label: "Match chat model" },
+                        ...enabledModels,
+                      ]}
+                      value={memoryModelId || ""}
+                      onChange={handleMemoryModelChange}
+                    />
+                  </div>
+                  {memoryModelId && !memoryModelAvailable ? (
+                    <p className="text-xs text-destructive">
+                      Saved memory model is no longer available (key removed
+                      or model disabled) — falling back to the chat model.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
 
               <div className="rounded-lg border border-border/70 px-3 py-2">
                 {justRegistered ? (

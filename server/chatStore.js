@@ -1,7 +1,6 @@
 import { and, asc, eq } from "drizzle-orm";
 import { currentUserId } from "./authContext.js";
 import { db } from "./db.js";
-import { getDefaultGroqModelId } from "./models/groqCatalog.js";
 import { chats, memoryEntries, messages } from "./schema.js";
 
 function chatRowToClient(chat, chatMessages) {
@@ -9,7 +8,7 @@ function chatRowToClient(chat, chatMessages) {
     id: Number(chat.id),
     title: chat.title,
     titleLocked: chat.titleLocked,
-    modelId: chat.modelId || getDefaultGroqModelId(),
+    modelId: chat.modelId || null,
     memory: {
       summary: chat.summary || "",
       omittedCount: chat.omittedCount || 0,

@@ -506,8 +506,7 @@ export async function listEnabledModels(userId = currentUserId()) {
       and(eq(credentials.userId, userId), eq(modelGrants.enabled, true))
     );
 
-  const defaultId = getDefaultGroqModelId();
-  return rows
+  const models = rows
     .filter(
       (row) => row.modelId !== LOCAL_SIRI_MODEL_ID || bridgeReady
     )
@@ -530,7 +529,7 @@ export async function listEnabledModels(userId = currentUserId()) {
         label,
         group,
         provider: row.provider,
-        default: row.modelId === defaultId,
+        default: false,
         tools: meta?.tools !== false,
         bucketId: row.bucketId,
         limits: {
@@ -548,6 +547,18 @@ export async function listEnabledModels(userId = currentUserId()) {
       };
     })
     .sort(comparePickerModels);
+
+  // Prefer the Groq catalog default if enabled, else the smallest enabled model.
+  const preferredId = getDefaultGroqModelId();
+  const smallestId = [...models].sort(
+    (a, b) => (a.limits.packTokens ?? Infinity) - (b.limits.packTokens ?? Infinity)
+  )[0]?.id;
+  const defaultId =
+    models.find((model) => model.id === preferredId)?.id || smallestId || null;
+  return models.map((model) => ({
+    ...model,
+    default: Boolean(defaultId) && model.id === defaultId,
+  }));
 }
 
 export async function resolveModelGrant(
@@ -555,7 +566,12 @@ export async function resolveModelGrant(
   userId = currentUserId()
 ) {
   await ensureAllProviderGrants(userId);
-  const resolvedId = modelId || getDefaultGroqModelId();
+  const resolvedId = String(modelId || "").trim();
+  if (!resolvedId) {
+    const error = new Error("Model required");
+    error.status = 400;
+    throw error;
+  }
 
   const rows = await db
     .select({

@@ -4,7 +4,6 @@ export const CHAT_STORAGE_KEY = "chats";
 export const GLOBAL_MEMORY_KEY = "chatGlobalMemory";
 export const SIDEBAR_WIDTH_STORAGE_KEY = "sidebarWidth";
 
-export const MODEL = "openai/gpt-oss-20b";
 export const LOCAL_SIRI_MODEL_ID = "local_siri";
 
 /** Always-on core only; skill packs assemble per turn in buildApiMessages. */
@@ -23,9 +22,9 @@ export const CONTEXT_LIMITS = {
 
 /** Fallback when catalog omits pack* (Siri ~8k hard cap with tools). */
 export const SIRI_CONTEXT_LIMITS = {
-  maxMessages: 4,
-  maxEstimatedTokens: 3_500,
-  maxFenceChars: 600,
+  maxMessages: 3,
+  maxEstimatedTokens: 900,
+  maxFenceChars: 400,
 };
 
 export const SIDEBAR_WIDTH = {

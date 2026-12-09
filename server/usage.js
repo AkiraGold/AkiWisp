@@ -1,7 +1,6 @@
 import { and, eq, gte, sql } from "drizzle-orm";
 import { resolveModelGrant } from "./credentials.js";
 import { db } from "./db.js";
-import { getDefaultGroqModelId } from "./models/groqCatalog.js";
 import {
   estimateAnthropicCostUsd,
   estimateCostUsd,
@@ -134,8 +133,10 @@ function buildUsageSnapshot(row, bucket, headers = null, extras = {}) {
 }
 
 export async function getUsageSnapshot(modelId = null, headers = null) {
+  const requested = String(modelId || "").trim() || null;
   try {
-    const grant = await resolveModelGrant(modelId || getDefaultGroqModelId());
+    if (!requested) throw new Error("no model");
+    const grant = await resolveModelGrant(requested);
     const bucketRows = await db
       .select()
       .from(quotaBuckets)
@@ -161,7 +162,7 @@ export async function getUsageSnapshot(modelId = null, headers = null) {
       },
       null,
       headers,
-      { modelId: modelId || getDefaultGroqModelId(), monthCostMicros: 0 }
+      { modelId: requested, monthCostMicros: 0 }
     );
   }
 }

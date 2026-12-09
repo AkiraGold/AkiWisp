@@ -1,8 +1,51 @@
+import { preferredCountryCodes } from "./authContext.js";
+
 const USER_AGENT =
   "AkiWisp/0.1 (local assistant; https://localhost)";
 
 const COMMONS_IMAGE_LIMIT = 5;
 const COMMONS_FETCH_TIMEOUT_MS = 2_500;
+
+/** Czech/Slovak declined city forms → nominative (do Brna → Brno). */
+const CITY_CASE_FORMS = {
+  brna: "Brno",
+  brně: "Brno",
+  brnie: "Brno", // Polish locative
+  brnem: "Brno",
+  brněm: "Brno",
+  prahy: "Praha",
+  praze: "Praha",
+  prahou: "Praha",
+  ostravy: "Ostrava",
+  ostravě: "Ostrava",
+  ostravou: "Ostrava",
+  plzně: "Plzeň",
+  plzni: "Plzeň",
+  plzní: "Plzeň",
+  olomouce: "Olomouc",
+  olomouci: "Olomouc",
+  olomoucí: "Olomouc",
+  liberce: "Liberec",
+  liberci: "Liberec",
+  libercem: "Liberec",
+  hradce: "Hradec Králové",
+  pardubic: "Pardubice",
+  pardubicích: "Pardubice",
+  českých: "České Budějovice",
+  budějovic: "České Budějovice",
+  budějovicích: "České Budějovice",
+  zlína: "Zlín",
+  zlíně: "Zlín",
+  jihlavy: "Jihlava",
+  jihlavě: "Jihlava",
+  bratislavy: "Bratislava",
+  bratislave: "Bratislava",
+  bratislavou: "Bratislava",
+  košíc: "Košice",
+  košiciach: "Košice",
+  žiliny: "Žilina",
+  žiline: "Žilina",
+};
 
 function formatAddress(row) {
   const address = row.address || {};
@@ -87,6 +130,8 @@ function mapPlace(row, query) {
     lng: Number(row.lon),
     type: row.type || null,
     class: row.class || null,
+    countryCode: String(row.address?.country_code || "").toLowerCase() || null,
+    importance: Number(row.importance) || 0,
     osmId: row.osm_id ?? null,
     phone: pickTag(tags, ["phone", "contact:phone", "telephone"]),
     mobile: pickTag(tags, ["mobile", "contact:mobile"]),
@@ -151,18 +196,80 @@ function stripPlaceStopWords(query) {
     .trim();
 }
 
-/** Soft query variants so chatty tool args still hit Nominatim. */
+function normalizeCityToken(token) {
+  const key = String(token || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFC");
+  return CITY_CASE_FORMS[key] || null;
+}
+
+/** Soft query variants so chatty / declined tool args still hit Nominatim. */
 function placeQueryVariants(query) {
   const q = String(query || "").trim();
   if (!q) return [];
-  const variants = [q];
+  const preferred = [];
+  const rest = [];
+  const push = (value, { first = false } = {}) => {
+    const next = String(value || "").trim();
+    if (!next) return;
+    if (preferred.includes(next) || rest.includes(next)) return;
+    if (first) preferred.push(next);
+    else rest.push(next);
+  };
+
   const cleaned = stripPlaceStopWords(q);
-  if (cleaned && cleaned !== q) variants.push(cleaned);
-  const parts = (cleaned || q).split(/\s+/).filter(Boolean);
-  if (parts[0] && parts[0].length > 4 && /s$/i.test(parts[0])) {
-    variants.push([parts[0].slice(0, -1), ...parts.slice(1)].join(" "));
+  // Declined city forms first (Brna → Brno) so Nominatim doesn't stick on villages.
+  for (const base of [q, cleaned].filter(Boolean)) {
+    const parts = base.split(/\s+/).filter(Boolean);
+    if (!parts.length) continue;
+    const city = normalizeCityToken(parts[parts.length - 1]);
+    if (city) {
+      push(parts.length === 1 ? city : [...parts.slice(0, -1), city].join(" "), {
+        first: true,
+      });
+      push(city, { first: true });
+    }
   }
-  return [...new Set(variants.filter(Boolean))];
+
+  push(q);
+  push(cleaned);
+
+  for (const base of [q, cleaned].filter(Boolean)) {
+    const parts = base.split(/\s+/).filter(Boolean);
+    if (parts[0] && parts[0].length > 4 && /s$/i.test(parts[0])) {
+      push([parts[0].slice(0, -1), ...parts.slice(1)].join(" "));
+    }
+  }
+
+  return [...preferred, ...rest];
+}
+
+function scorePlace(place, preferredCountries = []) {
+  let score = Number(place.importance) || 0;
+  const type = String(place.type || "").toLowerCase();
+  const klass = String(place.class || "").toLowerCase();
+  if (klass === "place" && ["city", "town", "municipality"].includes(type)) {
+    score += 1.5;
+  }
+  if (klass === "boundary" && type === "administrative") score += 0.8;
+  if (klass === "place" && ["village", "hamlet", "suburb"].includes(type)) {
+    score -= 0.4;
+  }
+  if (
+    preferredCountries.length &&
+    place.countryCode &&
+    preferredCountries.includes(place.countryCode)
+  ) {
+    score += 2;
+  }
+  return score;
+}
+
+function rankPlaces(places, preferredCountries = []) {
+  return [...places].sort(
+    (a, b) => scorePlace(b, preferredCountries) - scorePlace(a, preferredCountries)
+  );
 }
 
 async function nominatimSearch(params, signal) {
@@ -245,34 +352,71 @@ async function attachTaggedImages(places, signal) {
   return places;
 }
 
-export async function geocodePlace(query, { signal, limit = 1 } = {}) {
+export async function geocodePlace(
+  query,
+  { signal, limit = 1, countrycodes = null } = {}
+) {
   const q = String(query || "").trim();
   if (!q) return { ok: false, error: "Missing query" };
 
+  // null/omit → locale bias; "" → worldwide; "cz" → filter
+  const preferred =
+    countrycodes == null
+      ? preferredCountryCodes()
+      : countrycodes === ""
+        ? undefined
+        : String(countrycodes).trim().toLowerCase() || undefined;
+  const preferredList = preferred
+    ? preferred.split(",").map((c) => c.trim()).filter(Boolean)
+    : [];
+
   try {
-    const rows = await nominatimSearch(
-      {
-        q,
-        format: "json",
-        addressdetails: 1,
-        extratags: 1,
-        limit: Math.min(5, Math.max(1, limit)),
-      },
-      signal
-    );
-    const results = (Array.isArray(rows) ? rows : [])
-      .map((row) => mapPlace(row, q))
-      .filter((row) => Number.isFinite(row.lat) && Number.isFinite(row.lng));
+    let results = [];
+    let usedQuery = q;
+
+    const trySearch = async (countries) => {
+      for (const variant of placeQueryVariants(q)) {
+        const rows = await nominatimSearch(
+          {
+            q: variant,
+            format: "json",
+            addressdetails: 1,
+            extratags: 1,
+            limit: Math.min(8, Math.max(3, limit)),
+            countrycodes: countries,
+          },
+          signal
+        );
+        const mapped = (Array.isArray(rows) ? rows : [])
+          .map((row) => mapPlace(row, variant))
+          .filter((row) => Number.isFinite(row.lat) && Number.isFinite(row.lng));
+        if (mapped.length) {
+          results = rankPlaces(mapped, preferredList);
+          usedQuery = variant;
+          return true;
+        }
+      }
+      return false;
+    };
+
+    if (!(await trySearch(preferred))) {
+      await trySearch(undefined);
+    }
 
     if (!results.length) {
       return { ok: false, query: q, error: "No geocode results" };
     }
 
+    const top = results.slice(0, Math.min(5, Math.max(1, limit)));
     return {
       ok: true,
-      query: q,
-      result: results[0],
-      results,
+      query: usedQuery,
+      result: top[0],
+      results: top,
+      maps_hint: {
+        navigation:
+          "If the user asked for directions, call show_nav with this result's name, address, lat, lng. Then one short confirmation only — never map links/URLs, never ask for JSON.",
+      },
     };
   } catch (error) {
     return { ok: false, query: q, error: error?.message || "Geocode failed" };
@@ -323,9 +467,14 @@ export async function searchPlaces(
   if (!q0) return { ok: false, error: "Missing query" };
 
   const countries =
-    countrycodes == null || countrycodes === ""
-      ? undefined
-      : String(countrycodes).trim().toLowerCase() || undefined;
+    countrycodes == null
+      ? preferredCountryCodes()
+      : countrycodes === ""
+        ? undefined
+        : String(countrycodes).trim().toLowerCase() || undefined;
+  const preferredList = countries
+    ? countries.split(",").map((c) => c.trim()).filter(Boolean)
+    : [];
 
   try {
     let { results, usedQuery } = await searchPlacesOnce(q0, {
@@ -340,6 +489,13 @@ export async function searchPlaces(
         limit,
         countries: undefined,
       }));
+    }
+
+    if (results.length) {
+      results = rankPlaces(results, preferredList).slice(
+        0,
+        Math.min(10, Math.max(1, Number(limit) || 10))
+      );
     }
 
     if (!results.length) {
@@ -365,9 +521,9 @@ export async function searchPlaces(
           query: place.address,
         })),
         places_fence:
-          "Emit one ```places JSON from these results — pass through all present fields (name,address,lat,lng,phone,mobile,website,email,facebook,instagram,openingHours,category,cuisine,brand,operator,description,wheelchair,outdoorSeating,takeaway,delivery,driveThrough,internetAccess,smoking,fee,reservation,level,wikipedia,imageUrl). Do not invent ratings or photos. Also emit pins-only ```map.",
+          "For listings, the UI can render these results as place cards. Do not invent ratings or photos. Short confirmation is enough.",
         navigation:
-          "Nav: ```nav JSON — origin is my_location OR a start place {name,address,lat,lng}; stops are destinations only. providers google|apple|waze|here|mapy. Never hand-write map URLs.",
+          "For directions to one of these, call show_nav with that place's name, address, lat, lng. Then one short confirmation — never hand-write map URLs/links.",
       },
     };
   } catch (error) {

@@ -2,6 +2,10 @@ import { getCurrentDateTime } from "../datetime.js";
 import { geocodePlace, searchPlaces } from "../geocode.js";
 import { browsePage } from "./browse.js";
 import { fetchUrl } from "./fetchPage.js";
+import {
+  executeShowNav,
+  executeShowPlaces,
+} from "./present.js";
 import { webSearch } from "./search.js";
 
 export const TOOL_DEFINITIONS = [
@@ -45,7 +49,7 @@ export const TOOL_DEFINITIONS = [
     function: {
       name: "search_places",
       description:
-        "Find real mapped places (restaurants, shops, landmarks) via OpenStreetMap Nominatim. Prefer this over web_search for \"locations of X in region/city\". Returns name, address, lat/lng and OSM contact/amenity tags when present. Example query: `Subway Jihomoravský kraj` or `Subway Brno`.",
+        "Find real mapped places (restaurants, shops, landmarks) via OpenStreetMap Nominatim. Prefer this over web_search for \"locations of X in region/city\". Returns name, address, lat/lng and OSM contact/amenity tags when present. Example query: `Subway Jihomoravský kraj` or `Subway Brno`. After results, call show_places to render cards (or show_nav for directions).",
       parameters: {
         type: "object",
         properties: {
@@ -75,17 +79,79 @@ export const TOOL_DEFINITIONS = [
     function: {
       name: "geocode_place",
       description:
-        "Resolve a single place name or street address to lat/lng via OpenStreetMap Nominatim.",
+        "Resolve a single place name or street address to lat/lng via OpenStreetMap Nominatim. Use the base place name (nominative): Brno not Brna, Praha not Prahy. For directions, follow with show_nav.",
       parameters: {
         type: "object",
         properties: {
           query: {
             type: "string",
-            description: "Place name or full address to geocode",
+            description:
+              "Place name or full address in base/nominative form (e.g. Brno, Praha)",
+          },
+          countrycodes: {
+            type: "string",
+            description:
+              "Optional ISO country codes. Omit for browser-locale bias; \"\" for worldwide.",
           },
         },
         required: ["query"],
         additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "show_nav",
+      description:
+        "Present Open-in-app navigation buttons in the UI. Call after geocode_place/search_places when the user wants directions. " +
+        "After calling: one short destination confirmation in the user's language only — never write Google/Apple/Waze/HERE/Mapy links or map URLs (this tool is how navigation is shown).",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Optional short title" },
+          mode: {
+            type: "string",
+            description: "driving | walking | transit",
+          },
+          providers: {
+            type: "array",
+            items: { type: "string" },
+            description: "google, apple, waze, here, mapy — default [google]",
+          },
+          origin: {
+            description:
+              '"my_location" (default) or {name,address,lat,lng} for A→B',
+          },
+          stops: {
+            type: "array",
+            description: "Destinations only: [{name,address,lat,lng}]",
+            items: { type: "object" },
+          },
+        },
+        required: ["stops"],
+        additionalProperties: true,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "show_places",
+      description:
+        "Present place cards + map pins in the UI. Call after search_places with the tool results (pass through non-null fields; never invent ratings/photos).",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Optional list title" },
+          places: {
+            type: "array",
+            description: "Places from search_places results",
+            items: { type: "object" },
+          },
+        },
+        required: ["places"],
+        additionalProperties: true,
       },
     },
   },
@@ -149,15 +215,26 @@ export async function executeToolCall(toolCall) {
         args,
         "countrycodes"
       )
-        ? String(args.countrycodes ?? "").trim() || null
+        ? String(args.countrycodes ?? "").trim()
         : null;
       return searchPlaces(args.query, {
         limit: Math.min(10, Math.max(1, Number(args.limit) || 10)),
         countrycodes,
       });
     }
-    case "geocode_place":
-      return geocodePlace(args.query);
+    case "geocode_place": {
+      const countrycodes = Object.prototype.hasOwnProperty.call(
+        args,
+        "countrycodes"
+      )
+        ? String(args.countrycodes ?? "").trim()
+        : null;
+      return geocodePlace(args.query, { countrycodes });
+    }
+    case "show_nav":
+      return executeShowNav(args);
+    case "show_places":
+      return executeShowPlaces(args);
     case "fetch_url":
       return fetchUrl(args.url);
     case "browse_page":
@@ -166,3 +243,5 @@ export async function executeToolCall(toolCall) {
       return { error: `Unknown tool: ${name}` };
   }
 }
+
+export { appendPresentationFences, fencesFromPresentationTrace } from "./present.js";

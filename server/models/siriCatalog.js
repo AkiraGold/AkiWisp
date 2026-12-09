@@ -7,9 +7,10 @@ export const SIRI_MODELS = [
     label: "Apple on-device",
     default: false,
     tools: true,
-    packTokens: 3_500,
-    packMessages: 4,
-    packFenceChars: 600,
+    // Apple ~8k hard cap; tool schemas eat most of it — keep chat text tiny.
+    packTokens: 900,
+    packMessages: 3,
+    packFenceChars: 400,
     inputUsdPerMTok: 0,
     outputUsdPerMTok: 0,
   },

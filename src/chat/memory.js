@@ -260,6 +260,42 @@ function buildConfirmationFact(chat, priorUser, priorAssistant, confirmationMess
   };
 }
 
+const REMEMBER_FACT_RE =
+  /^\s*(?:(?:ok(?:ay)?|yeah|yes|sure|please)[,!.]?\s+)*(?:(?:then|also)\s+)?(?:remember(?:\s+that)?|my name(?:'s| is)|i(?:'m| am) called|call me)\b[\s:,-]*(.+)$/i;
+
+function buildRememberFact(chat, userMessage) {
+  const raw = String(userMessage?.content || "").trim();
+  const match = raw.match(REMEMBER_FACT_RE);
+  if (!match) return null;
+  let claim = normalizePreview(match[1], 160)
+    .replace(/^[.!,:\s-]+/, "")
+    .replace(/[.!]+$/, "")
+    .trim();
+  if (!claim || claim.length < 2) return null;
+
+  // "remember its Jason" / "remember it's Jason" → "my name is Jason" when short.
+  if (/^(?:it(?:'s| is)|its)\s+/i.test(claim) && claim.split(/\s+/).length <= 4) {
+    claim = `my name is ${claim.replace(/^(?:it(?:'s| is)|its)\s+/i, "")}`;
+  } else if (
+    /^(?:my name(?:'s| is)|i(?:'m| am) called|call me)\b/i.test(raw) &&
+    !/^my name\b/i.test(claim)
+  ) {
+    claim = `my name is ${claim}`;
+  }
+
+  const text = `User-confirmed fact (authoritative for this user): ${claim}`;
+  return {
+    id: `fact-remember-${userMessage.id || Date.now()}`,
+    chatId: chat.id,
+    chatTitle: chat.title,
+    role: "user",
+    kind: "fact",
+    text,
+    terms: mergeTerms(claim, text, "remember", "name", "fact", "confirmed"),
+    createdAt: userMessage.createdAt || new Date().toISOString(),
+  };
+}
+
 function deriveExtraEntries(chat, messages = [], priorMessages = []) {
   const incoming = (messages || []).filter(isConversationMessage);
   const history = [
@@ -274,27 +310,32 @@ function deriveExtraEntries(chat, messages = [], priorMessages = []) {
   const exchange = buildExchangeEntry(chat, userMessage, assistantMessage);
   if (exchange) extras.push(exchange);
 
-  if (userMessage && isConfirmation(userMessage.content)) {
-    const historyBeforeUser = history.slice(
-      0,
-      Math.max(
+  if (userMessage) {
+    const remembered = buildRememberFact(chat, userMessage);
+    if (remembered) extras.push(remembered);
+
+    if (isConfirmation(userMessage.content)) {
+      const historyBeforeUser = history.slice(
         0,
-        history.findIndex((message) => message.id === userMessage.id)
-      )
-    );
-    const priorAssistant = [...historyBeforeUser]
-      .reverse()
-      .find((message) => message.role === "assistant");
-    const priorUser = [...historyBeforeUser]
-      .reverse()
-      .find((message) => message.role === "user");
-    const fact = buildConfirmationFact(
-      chat,
-      priorUser,
-      priorAssistant,
-      userMessage
-    );
-    if (fact) extras.push(fact);
+        Math.max(
+          0,
+          history.findIndex((message) => message.id === userMessage.id)
+        )
+      );
+      const priorAssistant = [...historyBeforeUser]
+        .reverse()
+        .find((message) => message.role === "assistant");
+      const priorUser = [...historyBeforeUser]
+        .reverse()
+        .find((message) => message.role === "user");
+      const fact = buildConfirmationFact(
+        chat,
+        priorUser,
+        priorAssistant,
+        userMessage
+      );
+      if (fact) extras.push(fact);
+    }
   }
 
   return extras;

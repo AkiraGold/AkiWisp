@@ -32,7 +32,12 @@ import {
 import { ANTHROPIC_PROVIDER } from "./models/anthropicCatalog.js";
 import { GROQ_PROVIDER, modelSupportsTools } from "./models/groqCatalog.js";
 import { LOCAL_SIRI_PROVIDER } from "./models/siriCatalog.js";
-import { TOOL_DEFINITIONS, executeToolCall } from "./tools/index.js";
+import {
+  TOOL_DEFINITIONS,
+  appendPresentationFences,
+  executeToolCall,
+  fencesFromPresentationTrace,
+} from "./tools/index.js";
 import { formatCzk, formatUsd } from "./pricing.js";
 import { clampMaxTokens } from "./requestGuard.js";
 import {
@@ -703,7 +708,14 @@ export async function handleChatCompletions(c) {
           }
 
           if (typeof toolPass.doneContent === "string") {
-            emitDoneContent(controller, encoder, toolPass.doneContent);
+            emitDoneContent(
+              controller,
+              encoder,
+              appendPresentationFences(
+                toolPass.doneContent,
+                toolPass.trace
+              )
+            );
             if (toolPass.usage) {
               sseWrite(controller, encoder, { usage: toolPass.usage });
             }
@@ -746,6 +758,16 @@ export async function handleChatCompletions(c) {
             const turnCostUsd =
               (Number(toolPass.turnCostUsd) || 0) +
               (Number(appUsage.lastRequestCostUsd) || 0);
+            const presentationSuffix = fencesFromPresentationTrace(
+              toolPass.trace
+            );
+            if (presentationSuffix) {
+              emitDoneContent(
+                controller,
+                encoder,
+                `\n\n${presentationSuffix}`
+              );
+            }
             sseWrite(controller, encoder, {
               type: "app_usage",
               usage: withTurnCost(appUsage, turnCostUsd),
@@ -774,6 +796,16 @@ export async function handleChatCompletions(c) {
               controller,
               encoder
             );
+            const presentationSuffix = fencesFromPresentationTrace(
+              toolPass.trace
+            );
+            if (presentationSuffix) {
+              emitDoneContent(
+                controller,
+                encoder,
+                `\n\n${presentationSuffix}`
+              );
+            }
             const appUsage = await recordFromGroqUsage(
               usagePayload || {},
               response.headers,
