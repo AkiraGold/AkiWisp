@@ -38,7 +38,6 @@ function fitSelected(selected, overheadTokens, budget) {
   return next;
 }
 
-/** Clip fat JSON fences in history so Apple follow-ups stay under 8k. */
 function clipAssistantFences(content, maxFenceChars) {
   const raw = String(content || "");
   if (!maxFenceChars || raw.length <= maxFenceChars) return raw;
@@ -71,7 +70,6 @@ function replaceUiFences(content) {
           if (text && !shown.includes(text)) shown.push(text);
         }
       } catch {
-        /* unparseable card: drop it */
       }
       return "";
     })
@@ -142,7 +140,6 @@ export function buildApiMessages(chat, nextUserMessage) {
   let usedCompressedSummary = Boolean(compressed);
   const freshLookup = shouldPreferFreshLookup(nextUserMessage.content);
   const placesSkill = looksLikePlaceOrNav(nextUserMessage.content);
-  // Place/nav lookups must not reuse prior "not found" memory — it blocks tools on small models.
   const currentChatOnly = freshLookup || placesSkill;
   let recall = retrieveRelevantMemory(nextUserMessage.content, {
     currentChatId: chat.id,

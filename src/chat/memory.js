@@ -539,7 +539,6 @@ export function retrieveRelevantMemory(
   const corpus = loadGlobalMemory()
     .filter((entry) => !exclude.has(entry.text))
     .filter((entry) => !alreadyInContext(entry))
-    // Never recall empty lookup failures — small models treat them as facts.
     .filter((entry) => !isEmptyLookupText(entry.text))
     .filter((entry) => {
       if (!currentChatOnly) return true;

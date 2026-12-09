@@ -50,7 +50,6 @@ enum ChatEngine {
     do {
       reply = try await respondOnce(messages: messages, enableTools: enableTools)
     } catch LanguageModelSession.GenerationError.exceededContextWindowSize {
-      // Tool output overflowed the small on-device window; retry with just the latest question.
       ToolRuntime.resetInvocations()
       let latest = [messages.first(where: { $0.role == "system" }), messages.last(where: { $0.role == "user" })]
         .compactMap { $0 }
@@ -220,7 +219,6 @@ enum ChatEngine {
     return response.content
   }
 
-  /// Returns nil when unsure (short greetings misdetect), so the model just mirrors the user.
   private static func userLanguageName(_ messages: [ChatMessage]) -> String? {
     let userTexts = messages.filter { $0.role == "user" }
       .compactMap { $0.content?.trimmingCharacters(in: .whitespacesAndNewlines) }

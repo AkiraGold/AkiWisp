@@ -6,7 +6,6 @@ function terms(focus) {
   return [...new Set(raw.map((t) => t.replace(/[.:-]+$/, "")).filter((t) => t.length >= 2))];
 }
 
-/** Keep the passages of `text` that mention the `focus` terms (numbers weigh more). */
 export function focusText(text, focus, maxChars = MAX_FOCUSED) {
   const body = String(text || "");
   const wanted = terms(focus);
@@ -43,7 +42,6 @@ export function applyFocus(result, focus) {
   return { ...result, text: focusText(result.text, focus), focused: true };
 }
 
-/** Fetch the first `count` readable result pages and keep the passages that match `query`. */
 export async function readTopResults(results, query, count, fetcher, maxChars = 500) {
   const candidates = (results || []).filter((item) => item?.url).slice(0, count + 2);
   const settled = await Promise.allSettled(candidates.map((item) => fetcher(item.url)));

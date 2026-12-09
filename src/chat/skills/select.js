@@ -72,7 +72,6 @@ export function selectSkills(userText, { modelId = null, messages = [] } = {}) {
   return unique.slice(0, cap);
 }
 
-/** Cheap guard so place lookups don't reuse stale "not found" memory. */
 export function looksLikePlaceOrNav(userText) {
   const text = String(userText || "");
   if (!text.trim()) return false;

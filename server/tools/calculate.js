@@ -45,7 +45,6 @@ function tokenize(source) {
   return tokens;
 }
 
-/** Recursive-descent evaluator: numbers, + - * / % ^, parentheses, and a fixed function table. No JS eval. */
 function evaluate(source) {
   const tokens = tokenize(source);
   let pos = 0;
