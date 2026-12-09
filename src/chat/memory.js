@@ -530,8 +530,15 @@ export function retrieveRelevantMemory(
     excludeTexts.map((text) => normalizePreview(text, CONTEXT_LIMITS.memoryEntryChars))
   );
 
+  const inContext = [...exclude].filter((text) => text.length >= 12);
+  const alreadyInContext = (entry) =>
+    entry.kind === "exchange" &&
+    entry.chatId === currentChatId &&
+    inContext.some((text) => entry.text.includes(text));
+
   const corpus = loadGlobalMemory()
     .filter((entry) => !exclude.has(entry.text))
+    .filter((entry) => !alreadyInContext(entry))
     // Never recall empty lookup failures — small models treat them as facts.
     .filter((entry) => !isEmptyLookupText(entry.text))
     .filter((entry) => {

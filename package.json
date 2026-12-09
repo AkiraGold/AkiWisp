@@ -74,7 +74,8 @@
     "test:discovery": "bun scripts/test-model-discovery.mjs",
     "test:private-ip": "bun scripts/test-private-ip.mjs",
     "test:history-fences": "bun scripts/test-history-fences.mjs",
-    "test:focus": "bun scripts/test-focus-text.mjs"
+    "test:focus": "bun scripts/test-focus-text.mjs",
+    "test:memory-dupes": "bun scripts/test-memory-dupes.mjs"
   },
   "browserslist": {
     "production": [

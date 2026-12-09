@@ -162,14 +162,21 @@ enum ChatEngine {
     let base = LanguageModelSession(tools: tools, instructions: instructions)
     var entries = Array(base.transcript)
     let history = Array(turns.dropLast())
-    var skipped = Set<Int>()
-    for (i, turn) in history.enumerated() where !turn.isUser {
-      if let past = toolHistory.last(where: { $0.key == turn.text }), past.stale {
-        skipped.insert(i)
-        if i > 0, history[i - 1].isUser { skipped.insert(i - 1) }
+    let staleKeys = toolHistory.filter(\.stale).map(\.key).filter { $0.count >= 12 }
+    for (i, original) in history.enumerated() {
+      var turn = original
+      if !turn.isUser, staleKeys.contains(turn.text) {
+        // Dropping the very last reply would leave the user's question unanswered.
+        if i < history.count - 1 { continue }
+      } else if !turn.isUser {
+        let lines = turn.text.split(separator: "\n", omittingEmptySubsequences: false)
+        let kept = lines.filter { line in !staleKeys.contains { line.contains($0) } }
+        if kept.count < lines.count {
+          let text = kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+          if text.isEmpty { continue }
+          turn = Turn(isUser: false, text: text)
+        }
       }
-    }
-    for (i, turn) in history.enumerated() where !skipped.contains(i) {
       let segment = Transcript.Segment.text(.init(content: turn.text))
       if turn.isUser {
         entries.append(.prompt(.init(segments: [segment])))
